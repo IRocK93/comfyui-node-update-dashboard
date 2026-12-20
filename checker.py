@@ -1,0 +1,1331 @@
+"""Check ComfyUI custom nodes for updates (read-only).
+
+Run with the ComfyUI venv Python:
+    "python" \
+        "/path/to/node-updates/checker.py"
+
+What it does:
+- For every git custom node: compares the local HEAD with the remote branch
+  head using `git ls-remote`. It never fetches, pulls, or edits a node folder.
+- For every git and manual custom node: looks for a matching pack in the
+  ComfyUI Registry cache that ComfyUI-Manager already keeps on disk.
+- Writes data/latest.json. The dashboard server reads this file.
+
+Only the Python standard library and git are used.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import datetime as dt
+import json
+import os
+import re
+import sys
+import threading
+import subprocess
+import time
+import tomllib
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+APP_VERSION = "1.3.0"
+
+SAFETY_PATTERNS = [
+    ("eval or exec", r"(?<![\w.])(eval|exec)\s*\(|\bbuiltins\.(eval|exec)\s*\("),
+    ("subprocess", r"\bsubprocess\.(run|Popen|call|check_output|check_call)\s*\("),
+    ("os.system", r"\bos\.system\s*\("),
+    ("pickle load", r"\bpickle\.loads?\s*\("),
+    ("torch.load", r"\btorch\.load\s*\("),
+    ("base64 decode", r"\bbase64\.(b64decode|decodebytes)\s*\("),
+    ("raw IP URL", r"https?://\d+\.\d+\.\d+\.\d+"),
+]
+
+# DATA is the ComfyUI data folder (custom_nodes, user/__manager, ...).
+# The dashboard Settings window saves it to config.json in this folder.
+# The environment variable COMFYUI_DATA_DIR, when set, overrides the file.
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, "config.json")
+DEFAULT_DATA_DIR = os.path.join(os.path.expanduser("~"), "Documents", "ComfyUI")
+DEFAULT_PORT = 8765
+DEFAULT_COMFYUI_PORT = 8188
+LATEST = os.path.join(HERE, "data", "latest.json")
+PREV = os.path.join(HERE, "data", "latest.prev.json")
+
+DATA = CUSTOM = MANAGER_DIR = MANAGER_HISTORY = MANAGER_CACHE = ""
+
+
+def load_config():
+    """Read config.json. Return defaults when the file is missing or bad."""
+    out = {
+        "data_dir": "", "port": DEFAULT_PORT, "comfyui_port": DEFAULT_COMFYUI_PORT,
+        "ai": {
+            "enabled": False, "base_url": "", "model": "", "api_key": "",
+            "endpoint_type": "", "preset": "",
+            "temperature": 0.2, "max_tokens": 4096,
+        },
+    }
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:  # noqa: BLE001
+        return out
+    if not isinstance(raw, dict):
+        return out
+    if isinstance(raw.get("data_dir"), str):
+        out["data_dir"] = raw["data_dir"].strip()
+    for key in ("port", "comfyui_port"):
+        try:
+            value = int(raw.get(key))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= value <= 65535:
+            out[key] = value
+    raw_ai = raw.get("ai")
+    if isinstance(raw_ai, dict):
+        ai = out["ai"]
+        if isinstance(raw_ai.get("enabled"), bool):
+            ai["enabled"] = raw_ai["enabled"]
+        for k in ("base_url", "model", "api_key", "endpoint_type", "preset"):
+            if isinstance(raw_ai.get(k), str):
+                ai[k] = raw_ai[k].strip() if k != "api_key" else raw_ai[k]
+        for k in ("temperature",):
+            try:
+                v = float(raw_ai.get(k))
+            except (TypeError, ValueError):
+                continue
+            if 0 <= v <= 2:
+                ai[k] = v
+        try:
+            v = int(raw_ai.get("max_tokens"))
+        except (TypeError, ValueError):
+            v = None
+        if v and 64 <= v <= 8192:
+            ai["max_tokens"] = v
+    return out
+
+
+def save_config(cfg):
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp, CONFIG)
+    return CONFIG
+
+
+def set_data_dir(path):
+    """Point the checker at a ComfyUI data folder. Empty path uses the default."""
+    global DATA, CUSTOM, MANAGER_DIR, MANAGER_HISTORY, MANAGER_CACHE
+    DATA = os.environ.get("COMFYUI_DATA_DIR") or path or DEFAULT_DATA_DIR
+    CUSTOM = os.path.join(DATA, "custom_nodes")
+    MANAGER_DIR = os.path.join(DATA, "user", "__manager")
+    MANAGER_HISTORY = os.path.join(MANAGER_DIR, "batch_history")
+    MANAGER_CACHE = os.path.join(MANAGER_DIR, "cache")
+
+
+set_data_dir(load_config()["data_dir"])
+
+GIT_WORKERS = 12
+NETWORK_TIMEOUT = 30
+LOCAL_TIMEOUT = 20
+
+
+def now_iso():
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+# --------------------------------------------------------------------------
+# small helpers
+# --------------------------------------------------------------------------
+
+def sanitize_url(url):
+    """Hide credentials if a remote URL contains them."""
+    return re.sub(r"(https?://)[^/@\s]+@", r"\1", (url or "").strip())
+
+
+def norm_repo(url):
+    """Normalise a repository URL so owner/repo comparisons are stable."""
+    u = (url or "").strip()
+    if not u:
+        return ""
+    u = re.sub(r"^git\+", "", u)
+    m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$", u)
+    if m:
+        u = f"https://{m.group(1)}/{m.group(2)}"
+    try:
+        parts = urlsplit(u)
+        if parts.netloc:
+            host = parts.netloc.lower()
+            if host.startswith("www."):
+                host = host[4:]
+            path = parts.path.rstrip("/")
+            if path.lower().endswith(".git"):
+                path = path[:-4]
+            return f"https://{host}{path}".lower()
+    except ValueError:
+        pass
+    u = u.split("#")[0].split("?")[0].rstrip("/")
+    if u.lower().endswith(".git"):
+        u = u[:-4]
+    return re.sub(r"^http://", "https://", u, flags=re.I).lower()
+
+
+def clean_err(text):
+    text = sanitize_url((text or "").strip())
+    if not text:
+        return ""
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    for line in reversed(lines):
+        low = line.lower()
+        if low.startswith(("fatal:", "error:", "remote:")):
+            return line[:260]
+    return lines[0][:260]
+
+
+def folder_size_bytes(path):
+    """Sum the size of all files under *path* (read-only)."""
+    total = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(path):
+            for fname in filenames:
+                try:
+                    total += os.path.getsize(os.path.join(dirpath, fname))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def run_cmd(cmd, timeout=LOCAL_TIMEOUT, network=False):
+    env = os.environ.copy()
+    if network:
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GCM_INTERACTIVE"] = "never"
+        env["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes -oConnectTimeout=10"
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        r = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout,
+            encoding="utf-8", errors="replace", env=env, creationflags=flags,
+        )
+        return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+    except subprocess.TimeoutExpired:
+        return 124, "", f"Timed out after {timeout}s"
+    except FileNotFoundError as exc:
+        return 127, "", str(exc)
+    except Exception as exc:  # noqa: BLE001
+        return 1, "", str(exc)
+
+
+# --------------------------------------------------------------------------
+# scan custom node folders (same markers as troubleshooting/tools/collect.py)
+# --------------------------------------------------------------------------
+
+def custom_node_dirs():
+    if not os.path.isdir(CUSTOM):
+        return []
+    return sorted(
+        e.name for e in os.scandir(CUSTOM)
+        if e.is_dir() and not e.name.startswith(".") and e.name != "__pycache__"
+    )
+
+
+def classify(path):
+    if os.path.exists(os.path.join(path, ".git")):
+        return "git"
+    if os.path.isfile(os.path.join(path, ".tracking")):
+        return "manager-registry"
+    return "manual"
+
+
+def manager_state():
+    """Newest ComfyUI-Manager batch record: name -> install info."""
+    nodes = {}
+    if not os.path.isdir(MANAGER_HISTORY):
+        return nodes
+    files = sorted(
+        (os.path.join(MANAGER_HISTORY, n) for n in os.listdir(MANAGER_HISTORY)
+         if n.startswith("batch_") and n.endswith(".json")),
+        key=os.path.getmtime,
+    )
+    for path in reversed(files):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:  # noqa: BLE001
+            continue
+        after = ((data.get("state_after") or {}).get("installed_nodes") or {})
+        if after:
+            nodes = after
+            break
+    return nodes
+
+
+# --------------------------------------------------------------------------
+# git checks
+# --------------------------------------------------------------------------
+
+def parse_ls_remote(stdout):
+    remote_head = ""
+    default_branch = ""
+    heads = {}
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        left, _, right = line.partition("\t")
+        left = left.strip()
+        right = right.strip()
+        if left.startswith("ref: "):
+            if right == "HEAD":
+                default_branch = left[5:].strip()
+            continue
+        if right == "HEAD":
+            remote_head = left
+        elif right.startswith("refs/heads/"):
+            heads[right[len("refs/heads/"):]] = left
+    return remote_head, default_branch, heads
+
+
+def parse_status_header(header):
+    info = {"branch": "", "detached": False, "upstream": "", "ahead": 0, "behind": 0}
+    if not header:
+        return info
+    if header.startswith("HEAD (no branch)") or header.startswith("HEAD (detached"):
+        info["detached"] = True
+        return info
+    if header.startswith("No commits yet on "):
+        info["branch"] = header[len("No commits yet on "):].split("...")[0].strip()
+        return info
+    extra = ""
+    m = re.match(r"^(.*?)(?: \[([^\]]+)\])?$", header)
+    if m:
+        core, extra = m.group(1), m.group(2) or ""
+    else:
+        core = header
+    if "..." in core:
+        branch, upstream = core.split("...", 1)
+    else:
+        branch, upstream = core, ""
+    info["branch"] = branch.strip()
+    info["upstream"] = upstream.strip()
+    for mm in re.finditer(r"(ahead|behind) (\d+)", extra):
+        info[mm.group(1)] = int(mm.group(2))
+    if "gone" in extra and info["upstream"]:
+        info["upstream"] += " (gone)"
+    return info
+
+
+def git_error_item(name, message):
+    return {
+        "name": name, "path": os.path.join(CUSTOM, name), "checked_at": now_iso(),
+        "status": "error", "error": message[:260], "note": "", "dirty": False,
+        "branch": "", "detached": False, "remote": "", "local_head": "",
+        "local_commit": "", "remote_head": "", "remote_commit": "",
+        "remote_commit_date": "", "default_branch": "", "commit_date": "", "tracking_ahead": 0,
+        "tracking_behind": 0, "ahead_count": None,
+        "size_bytes": folder_size_bytes(os.path.join(CUSTOM, name)),
+    }
+
+
+def check_git_node(name):
+    path = os.path.join(CUSTOM, name)
+    item = git_error_item(name, "")
+    item["checked_at"] = now_iso()
+
+    rc, out, err = run_cmd(
+        ["git", "-C", path, "status", "--porcelain=v1", "--untracked-files=no", "-b"]
+    )
+    if rc != 0:
+        item["error"] = clean_err(err) or "git status failed."
+        return item
+
+    lines = out.splitlines()
+    header = lines[0][3:] if lines and lines[0].startswith("## ") else ""
+    drc, dnames, _ = run_cmd(["git", "-C", path, "diff", "--name-only", "HEAD"])
+    item["dirty"] = drc == 0 and any(x.strip() for x in dnames.splitlines())
+    st = parse_status_header(header)
+    item["branch"] = st["branch"]
+    item["detached"] = st["detached"]
+    item["tracking_ahead"] = st["ahead"]
+    item["tracking_behind"] = st["behind"]
+
+    rc, out, err = run_cmd(["git", "-C", path, "show", "-s", "--format=%H%n%cI", "HEAD"])
+    if rc != 0:
+        item["error"] = clean_err(err) or "Cannot read the local commit."
+        return item
+    parts = out.splitlines()
+    item["local_head"] = parts[0].strip() if parts else ""
+    item["local_commit"] = item["local_head"][:7]
+    item["commit_date"] = parts[1].strip() if len(parts) > 1 else ""
+
+    rc, out, _ = run_cmd(["git", "-C", path, "config", "--get", "remote.origin.url"])
+    remote = out.strip() if rc == 0 else ""
+    if not remote:
+        rc, out, _ = run_cmd(["git", "-C", path, "remote", "get-url", "origin"])
+        remote = out.strip() if rc == 0 else ""
+    item["remote"] = sanitize_url(remote)
+    if not remote:
+        item["status"] = "no-remote"
+        return item
+
+    branch = item["branch"]
+    args = ["git", "-C", path, "ls-remote", "--symref", remote, "HEAD"]
+    if branch:
+        args.append(f"refs/heads/{branch}")
+    rc, out, err = run_cmd(args, timeout=NETWORK_TIMEOUT, network=True)
+    if rc != 0:
+        err_text = clean_err(err) or f"git ls-remote failed with code {rc}."
+        item["status"] = "error"
+        item["error"] = err_text
+        return item
+
+    remote_head, default_branch, heads = parse_ls_remote(out)
+    item["default_branch"] = default_branch
+    target = heads.get(branch) if branch else remote_head
+    if branch and branch not in heads:
+        short_default = default_branch.split("/")[-1] if default_branch else "unknown"
+        item["note"] = (
+            f"Branch '{branch}' is not on the remote (remote default: {short_default}). "
+            "Compared with the remote HEAD."
+        )
+        target = remote_head
+    if not target:
+        item["status"] = "error"
+        item["error"] = "The remote returned no branch head."
+        return item
+
+    item["remote_head"] = target
+    item["remote_commit"] = target[:7]
+    # Remote commit date (fetch the branch only when the commit is not local).
+    if target == item["local_head"]:
+        item["remote_commit_date"] = item["commit_date"]
+    else:
+        rc, out, _ = run_cmd(["git", "-C", path, "show", "-s", "--format=%cI", target])
+        if rc == 0 and out.strip():
+            item["remote_commit_date"] = out.strip()
+        else:
+            ref = branch if (branch and branch in heads) else (default_branch.split("/")[-1] if default_branch else None)
+            if ref:
+                run_cmd(["git", "-C", path, "fetch", "--depth=1", "--no-tags", remote, ref],
+                        timeout=NETWORK_TIMEOUT, network=True)
+                rc, out, _ = run_cmd(["git", "-C", path, "show", "-s", "--format=%cI", target])
+                if rc == 0 and out.strip():
+                    item["remote_commit_date"] = out.strip()
+    if target == item["local_head"]:
+        item["status"] = "up-to-date"
+        return item
+
+    if item["detached"] and not item["note"]:
+        short_default = default_branch.split("/")[-1] if default_branch else ""
+        item["note"] = "Detached HEAD. Compared with the remote default branch" + (
+            f" ({short_default})." if short_default else "."
+        )
+
+    rc, _, _ = run_cmd(
+        ["git", "-C", path, "merge-base", "--is-ancestor", target, item["local_head"]]
+    )
+    if rc == 0:
+        item["status"] = "local-ahead"
+        rc2, out2, _ = run_cmd(["git", "-C", path, "rev-list", "--count", f"{target}..HEAD"])
+        if rc2 == 0 and out2.strip().isdigit():
+            item["ahead_count"] = int(out2.strip())
+    else:
+        item["status"] = "update-available"
+    return item
+
+
+# --------------------------------------------------------------------------
+# review context for the AI assistant (read-only: fetch only, no apply)
+# --------------------------------------------------------------------------
+
+REVIEW_DIFF_LIMIT = 8000
+REVIEW_STAT_LIMIT = 3000
+REVIEW_LOCAL_DIFF_LIMIT = 4000
+REVIEW_LIST_LIMIT = 25
+
+
+def split_diff_files(diff_text):
+    """Split a unified diff into (file name, text) pairs, one per file."""
+    parts = []
+    current = []
+    cur_name = ""
+    for line in str(diff_text or "").splitlines(keepends=True):
+        if line.startswith("diff --git "):
+            if current:
+                parts.append((cur_name, "".join(current)))
+            current = [line]
+            m = re.match(r"diff --git a/(.*?) b/(.*)", line.rstrip("\n"))
+            cur_name = (m.group(2) if m else "").strip()
+        else:
+            current.append(line)
+    if current:
+        parts.append((cur_name, "".join(current)))
+    return [(n, t) for n, t in parts if t]
+
+
+def fit_diff_to_limit(diff_text, limit=REVIEW_DIFF_LIMIT):
+    """Keep whole per-file diffs until the limit. Return (text, included, omitted)."""
+    files = split_diff_files(diff_text)
+    if not files:
+        return "", [], []
+    included = []
+    omitted = []
+    out = []
+    used = 0
+    for name, text in files:
+        if len(text) <= limit - used:
+            out.append(text)
+            used += len(text)
+            included.append(name)
+        elif not out:
+            keep = max(0, limit - 90)
+            note = f"\n... (file diff truncated, {len(text) - keep} chars omitted)\n"
+            out.append(text[:keep] + note)
+            used = limit
+            included.append(name)
+        else:
+            omitted.append(name)
+    return "".join(out).strip(), included, omitted
+
+
+def review_context(name):
+    """Collect git diff and local changes for a node. Does not modify files."""
+    global CUSTOM
+    if not CUSTOM:
+        set_data_dir(load_config()["data_dir"])
+    custom = CUSTOM
+    node_path = os.path.normpath(os.path.abspath(os.path.join(custom, name)))
+    if os.path.normcase(os.path.commonpath([custom, node_path])) != os.path.normcase(custom):
+        return {"error": "Node path is not under custom_nodes."}
+    if not os.path.isdir(os.path.join(node_path, ".git")):
+        return {"error": "Not a git node folder."}
+    rc, branch, _ = run_cmd(["git", "-C", node_path, "rev-parse", "--abbrev-ref", "HEAD"])
+    branch = branch.strip() if rc == 0 else ""
+    rc, local_head, _ = run_cmd(["git", "-C", node_path, "rev-parse", "HEAD"])
+    local_head = local_head.strip() if rc == 0 else ""
+    rc, remote_url, _ = run_cmd(["git", "-C", node_path, "config", "--get", "remote.origin.url"])
+    remote_url = remote_url.strip() if rc == 0 else ""
+    if not remote_url:
+        rc, remote_url, _ = run_cmd(["git", "-C", node_path, "remote", "get-url", "origin"])
+        remote_url = remote_url.strip() if rc == 0 else ""
+    if not remote_url:
+        return {"error": "No remote origin URL found."}
+    # Resolve a remote ref that really exists (local branch may be gone on remote).
+    ls_args = ["git", "-C", node_path, "ls-remote", "--symref", remote_url, "HEAD"]
+    if branch:
+        ls_args.append(f"refs/heads/{branch}")
+    rc, ls_out, ls_err = run_cmd(ls_args, timeout=NETWORK_TIMEOUT, network=True)
+    if rc != 0:
+        return {"error": "Could not reach the remote. " + (ls_err or "").strip()}
+    remote_head, default_branch, heads = parse_ls_remote(ls_out)
+    if branch and branch in heads:
+        ref = branch
+    elif default_branch:
+        ref = default_branch.split("/")[-1]
+    elif heads:
+        ref = next(iter(heads))
+    else:
+        ref = "HEAD"
+    # Fetch the remote branch (shallow) to get the new commits.
+    fetch_err = ""
+    fetch_ok = False
+    if ref:
+        rc_fetch, _, fetch_err = run_cmd(["git", "-C", node_path, "fetch", "--depth=50", "--no-tags", "origin", ref],
+                timeout=NETWORK_TIMEOUT, network=True)
+        fetch_err = (fetch_err or "").strip()
+        if rc_fetch == 0:
+            fetch_ok = True
+        elif ref != "HEAD":
+            rc_fetch2, _, fetch_err2 = run_cmd(["git", "-C", node_path, "fetch", "--depth=50", "--no-tags", "origin", "HEAD"],
+                    timeout=NETWORK_TIMEOUT, network=True)
+            fetch_err2 = (fetch_err2 or "").strip()
+            if rc_fetch2 == 0:
+                ref = "HEAD"
+                fetch_ok = True
+                fetch_err = ""
+            else:
+                fetch_err = fetch_err or fetch_err2
+    if not fetch_ok:
+        msg = "Could not fetch the remote branch."
+        if fetch_err:
+            msg += " " + fetch_err
+        return {"error": msg}
+    rc, files_out, _ = run_cmd(["git", "-C", node_path, "diff", "--name-only", "HEAD..FETCH_HEAD"])
+    all_changed_files = [x.strip() for x in files_out.splitlines() if x.strip()] if rc == 0 else []
+    changed_files = all_changed_files
+    changed_files_total = len(changed_files)
+    changed_files_omitted = 0
+    if len(changed_files) > 25:
+        changed_files_omitted = len(changed_files) - 25
+        changed_files = changed_files[:25]
+    rc, log_out, _ = run_cmd(["git", "-C", node_path, "log", "--format=%h %s", "-n", "20", "HEAD..FETCH_HEAD"])
+    commits = [x.strip() for x in log_out.splitlines() if x.strip()] if rc == 0 else []
+    rc, count_out, _ = run_cmd(["git", "-C", node_path, "rev-list", "--count", "HEAD..FETCH_HEAD"])
+    commit_count = int(count_out.strip()) if rc == 0 and count_out.strip().isdigit() else len(commits)
+    commits_omitted = max(0, commit_count - len(commits))
+    rc, stat_out, _ = run_cmd(["git", "-C", node_path, "diff", "--stat", "HEAD..FETCH_HEAD"])
+    stat = stat_out.strip() if rc == 0 else ""
+    stat_truncated = len(stat) > REVIEW_STAT_LIMIT
+    if stat_truncated:
+        stat = stat[:REVIEW_STAT_LIMIT] + "\n... (truncated)"
+    rc, diff_out, _ = run_cmd(["git", "-C", node_path, "diff", "HEAD..FETCH_HEAD"])
+    diff_full = diff_out if rc == 0 else ""
+    diff_text, diff_files_included, diff_files_omitted = fit_diff_to_limit(diff_full)
+    diff_truncated = bool(diff_files_omitted) or ("file diff truncated" in diff_text)
+    rc, diff_out, _ = run_cmd(["git", "-C", node_path, "diff", "--name-only", "HEAD"])
+    if rc == 0:
+        dirty_files = [x.strip() for x in diff_out.splitlines() if x.strip()]
+    else:
+        rc2, status_out, _ = run_cmd(["git", "-C", node_path, "status", "--porcelain", "--untracked-files=no"])
+        dirty_files = [x[3:].strip() for x in status_out.splitlines() if len(x) > 3 and x[3:].strip()] if rc2 == 0 else []
+    rc, untracked_out, _ = run_cmd(["git", "-C", node_path, "ls-files", "--others", "--exclude-standard"])
+    untracked_all = [x.strip() for x in untracked_out.splitlines() if x.strip()] if rc == 0 else []
+    untracked_total = len(untracked_all)
+    untracked_files = untracked_all[:REVIEW_LIST_LIMIT]
+    rc, local_diff_out, _ = run_cmd(["git", "-C", node_path, "diff", "HEAD"])
+    local_diff_full = local_diff_out if rc == 0 else ""
+    local_diff = local_diff_full
+    local_diff_truncated = len(local_diff) > REVIEW_LOCAL_DIFF_LIMIT
+    if local_diff_truncated:
+        local_diff = local_diff[:REVIEW_LOCAL_DIFF_LIMIT] + "\n... (truncated)"
+    rc, remote_head_out, _ = run_cmd(["git", "-C", node_path, "rev-parse", "FETCH_HEAD"])
+    remote_head = remote_head_out.strip() if rc == 0 else ""
+    if not remote_head:
+        msg = "Could not fetch the remote branch."
+        if fetch_err:
+            msg += " " + fetch_err
+        return {"error": msg}
+    rc, _, _ = run_cmd(["git", "-C", node_path, "merge-base", "--is-ancestor", local_head, remote_head])
+    base_is_ancestor = (rc == 0)
+    rc, ahead_out, _ = run_cmd(["git", "-C", node_path, "rev-list", "--count", f"{remote_head}..HEAD"])
+    local_commits_ahead = int(ahead_out.strip()) if rc == 0 and ahead_out.strip().isdigit() else 0
+    return {
+        "name": name,
+        "path": node_path,
+        "branch": branch,
+        "local_head": local_head,
+        "remote_head": remote_head,
+        "remote_url": remote_url,
+        "changed_files": changed_files,
+        "changed_files_all": all_changed_files,
+        "changed_files_total": changed_files_total,
+        "changed_files_omitted": changed_files_omitted,
+        "commits": commits,
+        "commit_count": commit_count,
+        "commits_omitted": commits_omitted,
+        "stat": stat,
+        "stat_truncated": stat_truncated,
+        "diff": diff_text,
+        "diff_truncated": diff_truncated,
+        "diff_files_included": diff_files_included,
+        "diff_files_omitted": diff_files_omitted,
+        "dirty_files": dirty_files,
+        "untracked_files": untracked_files,
+        "untracked_files_total": untracked_total,
+        "local_diff": local_diff,
+        "local_diff_truncated": local_diff_truncated,
+        "base_is_ancestor": base_is_ancestor,
+        "fast_forward": base_is_ancestor,
+        "local_commits_ahead": local_commits_ahead,
+    }
+
+
+# --------------------------------------------------------------------------
+# registry cache (ComfyUI-Manager keeps this under user/__manager/cache)
+# --------------------------------------------------------------------------
+
+def registry_cache_file(data_dir):
+    """Newest *_nodes.json file in <data_dir>/user/__manager/cache, or ""."""
+    folder = os.path.join(data_dir, "user", "__manager", "cache")
+    if not os.path.isdir(folder):
+        return ""
+    try:
+        files = [
+            os.path.join(folder, n) for n in os.listdir(folder)
+            if n.endswith("_nodes.json")
+        ]
+        return max(files, key=os.path.getmtime) if files else ""
+    except OSError:
+        return ""
+
+
+def build_registry():
+    reg = {
+        "cache_file": "", "cache_mtime": "", "pack_count": 0,
+        "by_id": {}, "by_name": {}, "by_repo": {},
+    }
+    path = registry_cache_file(DATA)
+    if not path:
+        return reg
+    reg["cache_file"] = path
+    reg["cache_mtime"] = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001
+        return reg
+    nodes = data.get("nodes") if isinstance(data, dict) else data
+    if not isinstance(nodes, list):
+        return reg
+
+    def add(bucket, key, pack):
+        if key:
+            bucket.setdefault(key, []).append(pack)
+
+    for pack in nodes:
+        if not isinstance(pack, dict):
+            continue
+        if str(pack.get("status", "")).lower() == "nodestatusbanned":
+            continue
+        pid = str(pack.get("id") or "").strip()
+        pname = str(pack.get("name") or "").strip()
+        if not pid and not pname:
+            continue
+        add(reg["by_id"], pid.lower(), pack)
+        add(reg["by_name"], pname.lower(), pack)
+        add(reg["by_repo"], norm_repo(pack.get("repository") or ""), pack)
+    reg["pack_count"] = len(nodes)
+    return reg
+
+
+def pack_summary(pack):
+    lv = pack.get("latest_version") or {}
+    return {
+        "id": str(pack.get("id") or ""),
+        "name": str(pack.get("name") or ""),
+        "version": str(lv.get("version") or ""),
+        "repository": sanitize_url(str(pack.get("repository") or "")),
+        "github_stars": pack.get("github_stars") or 0,
+        "downloads": pack.get("downloads") or 0,
+        "created_at": str(lv.get("createdAt") or ""),
+        "status": str(pack.get("status") or ""),
+    }
+
+
+# --------------------------------------------------------------------------
+# manual node metadata and registry matching
+# --------------------------------------------------------------------------
+
+def read_pyproject(path):
+    out = {
+        "project_name": "", "version": "", "repository": "",
+        "urls": {}, "publisher": "", "display_name": "",
+    }
+    fp = os.path.join(path, "pyproject.toml")
+    if not os.path.isfile(fp):
+        return out
+    try:
+        with open(fp, "rb") as f:
+            data = tomllib.load(f)
+    except Exception:  # noqa: BLE001
+        return out
+    proj = data.get("project") or {}
+    if isinstance(proj, dict):
+        out["project_name"] = str(proj.get("name") or "").strip()
+        out["version"] = str(proj.get("version") or "").strip()
+        urls = proj.get("urls") or {}
+        if isinstance(urls, dict):
+            out["urls"] = {str(k): str(v) for k, v in urls.items() if isinstance(v, str)}
+            for key, val in out["urls"].items():
+                if key.lower() in ("repository", "source", "source code", "code", "github") and val.strip():
+                    out["repository"] = val.strip()
+                    break
+            if not out["repository"]:
+                for key, val in out["urls"].items():
+                    if key.lower() == "homepage" and val.strip():
+                        out["repository"] = val.strip()
+                        break
+    tool = ((data.get("tool") or {}).get("comfy") or {})
+    if isinstance(tool, dict):
+        out["publisher"] = str(tool.get("PublisherId") or "").strip()
+        out["display_name"] = str(tool.get("DisplayName") or "").strip()
+    return out
+
+
+def parse_version(value):
+    m = re.match(r"^\s*v?(\d+(?:\.\d+)*)", str(value or "").strip())
+    if not m:
+        return None
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def version_state(local_version, latest_version):
+    if not latest_version:
+        return "unknown"
+    if not local_version:
+        return "local-version-unknown"
+    lp = parse_version(local_version)
+    rp = parse_version(latest_version)
+    if not lp or not rp:
+        return "same" if str(local_version).strip().lower() == str(latest_version).strip().lower() else "review"
+    n = max(len(lp), len(rp))
+    lp = lp + (0,) * (n - len(lp))
+    rp = rp + (0,) * (n - len(rp))
+    if lp < rp:
+        return "older"
+    if lp > rp:
+        return "newer"
+    return "same"
+
+
+PYPROJECT_REPO_EVIDENCE = "pyproject.toml repository URL equals the registry pack repository."
+GIT_REMOTE_EVIDENCE = "Git remote URL equals the registry pack repository."
+
+
+def match_registry(name, registry, meta, extra_repos=()):
+    """Find the best registry pack for a folder. Return a dict or None.
+
+    Every match is an exact name match (folder or pyproject.toml project
+    name) or an exact repository URL match. extra_repos is a list of extra
+    repository URLs to check, such as the git remote of a git node.
+    """
+    cands = {}
+
+    def add(pack, score, evidence):
+        pid = str(pack.get("id") or "") or str(pack.get("name") or "")
+        c = cands.setdefault(pid, {"pack": pack, "score": 0, "evidence": []})
+        if score > c["score"]:
+            c["score"] = score
+        if evidence not in c["evidence"]:
+            c["evidence"].append(evidence)
+
+    def other_name(pack):
+        # Skip the pack name rule when id and name are the same: it would
+        # only repeat the pack id evidence line.
+        return str(pack.get("name") or "").lower() != str(pack.get("id") or "").lower()
+
+    folder_low = name.lower()
+    for pack in registry["by_id"].get(folder_low, []):
+        add(pack, 100, "Folder name equals the registry pack id.")
+    for pack in registry["by_name"].get(folder_low, []):
+        if other_name(pack):
+            add(pack, 96, "Folder name equals the registry pack name.")
+
+    pname = meta["project_name"]
+    if pname:
+        for pack in registry["by_id"].get(pname.lower(), []):
+            add(pack, 98, "pyproject.toml project name equals the registry pack id.")
+        for pack in registry["by_name"].get(pname.lower(), []):
+            if other_name(pack):
+                add(pack, 92, "pyproject.toml project name equals the registry pack name.")
+
+    seen = set()
+    repo_urls = []
+    for url, evidence in [(u, PYPROJECT_REPO_EVIDENCE) for u in meta["urls"].values()] + [
+        (u, GIT_REMOTE_EVIDENCE) for u in extra_repos
+    ]:
+        key = norm_repo(url)
+        if key and key not in seen:
+            seen.add(key)
+            repo_urls.append((key, evidence))
+    for key, evidence in repo_urls:
+        for pack in registry["by_repo"].get(key, []):
+            add(pack, 97, evidence)
+
+    if not cands:
+        return None
+    best = max(
+        cands.values(),
+        key=lambda c: (c["score"], c["pack"].get("downloads") or 0, c["pack"].get("github_stars") or 0),
+    )
+    return {"pack": best["pack"], "confidence": "high", "evidence": best["evidence"]}
+
+
+# git nodes: registry info is shown next to the git status but never changes it
+def git_registry_info(name, remote, registry):
+    if not registry["pack_count"]:
+        return None
+    meta = read_pyproject(os.path.join(CUSTOM, name))
+    best = match_registry(name, registry, meta, [remote] if remote else [])
+    if not best:
+        return None
+    return {
+        "pack": pack_summary(best["pack"]),
+        "confidence": best["confidence"],
+        "evidence": best["evidence"],
+    }
+
+
+def check_manual_node(name, manager_nodes, registry):
+    path = os.path.join(CUSTOM, name)
+    meta = read_pyproject(path)
+    best = match_registry(name, registry, meta)
+    mgr = manager_nodes.get(name) or {}
+    local = {
+        "project_name": meta["project_name"],
+        "version": meta["version"],
+        "repository": sanitize_url(meta["repository"]),
+        "publisher": meta["publisher"],
+        "display_name": meta["display_name"],
+    }
+    item = {
+        "name": name,
+        "path": path,
+        "size_bytes": folder_size_bytes(path),
+        "matched": best is not None,
+        "confidence": best["confidence"] if best else "",
+        "evidence": best["evidence"] if best else [],
+        "pack": pack_summary(best["pack"]) if best else None,
+        "local": local,
+        "version_state": version_state(local["version"], pack_summary(best["pack"])["version"]) if best else "",
+        "manager_label": {
+            "install_method": mgr.get("install_method", ""),
+            "version": mgr.get("version", ""),
+        } if mgr else {},
+    }
+    return item
+
+
+# --------------------------------------------------------------------------
+# full check
+# --------------------------------------------------------------------------
+
+def check_all(progress=None):
+    t0 = time.time()
+
+    def report(phase, done, total):
+        if progress is None:
+            return
+        try:
+            progress(phase, done, total)
+        except Exception:  # noqa: BLE001
+            pass
+
+    report("scan", 0, 1)
+    names = custom_node_dirs()
+    sources = {"git": [], "manager-registry": [], "manual": []}
+    for name in names:
+        sources[classify(os.path.join(CUSTOM, name))].append(name)
+
+    manager_nodes = manager_state()
+    registry = build_registry()
+
+    git_names = sources["git"]
+    total = len(git_names)
+    report("git", 0, total)
+    git_items = []
+    if total:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=GIT_WORKERS) as ex:
+            futures = {ex.submit(check_git_node, name): name for name in git_names}
+            done = 0
+            for fut in concurrent.futures.as_completed(futures):
+                name = futures[fut]
+                try:
+                    git_items.append(fut.result())
+                except Exception as exc:  # noqa: BLE001
+                    git_items.append(git_error_item(name, f"{type(exc).__name__}: {exc}"))
+                done += 1
+                report("git", done, total)
+    git_items.sort(key=lambda r: r["name"].lower())
+
+    # Read-only registry lookup for git nodes. It never changes the git status.
+    report("manual", 0, 1)
+    for item in git_items:
+        item["registry"] = git_registry_info(item["name"], item.get("remote") or "", registry)
+
+    git_counts = {k: 0 for k in ("update-available", "up-to-date", "local-ahead", "error", "no-remote")}
+    for item in git_items:
+        git_counts[item["status"]] = git_counts.get(item["status"], 0) + 1
+
+    manual_items = [check_manual_node(name, manager_nodes, registry) for name in sources["manual"]]
+    manual_items.sort(key=lambda r: r["name"].lower())
+
+    manual_counts = {
+        "total": len(manual_items),
+        "matched": sum(1 for x in manual_items if x["matched"]),
+        "high": sum(1 for x in manual_items if x["matched"] and x["confidence"] == "high"),
+        "review": sum(1 for x in manual_items if x["matched"] and x["confidence"] == "review"),
+        "unmatched": sum(1 for x in manual_items if not x["matched"]),
+        "older": sum(1 for x in manual_items if x["version_state"] == "older"),
+        "same": sum(1 for x in manual_items if x["version_state"] == "same"),
+    }
+
+    generated = now_iso()
+    result = {
+        "version": APP_VERSION,
+        "generated_at": generated,
+        "duration_seconds": round(time.time() - t0, 1),
+        "paths": {
+            "custom_nodes": CUSTOM,
+            "manager_history": MANAGER_HISTORY,
+            "registry_cache": registry["cache_file"],
+        },
+        "totals": {
+            "active_nodes": len(names),
+            "git": len(sources["git"]),
+            "manager_registry": len(sources["manager-registry"]),
+            "manual": len(sources["manual"]),
+        },
+        "git": {
+            "checked_at": generated,
+            "counts": git_counts,
+            "dirty": sum(1 for x in git_items if x["dirty"]),
+            "detached": sum(1 for x in git_items if x["detached"]),
+            "registry_matched": sum(1 for x in git_items if x["registry"]),
+            "items": git_items,
+        },
+        "manual": {
+            "checked_at": generated,
+            "counts": manual_counts,
+            "registry": {
+                "cache_file": registry["cache_file"],
+                "cache_mtime": registry["cache_mtime"],
+                "pack_count": registry["pack_count"],
+            },
+            "items": manual_items,
+        },
+    }
+    # Compute changes against the previous check (if any).
+    prev_result = None
+    # The previous result may still be at LATEST (before save_result renames it).
+    if os.path.exists(LATEST):
+        try:
+            with open(LATEST, encoding="utf-8") as f:
+                prev_result = json.load(f)
+        except Exception:  # noqa: BLE001
+            prev_result = None
+    elif os.path.exists(PREV):
+        try:
+            with open(PREV, encoding="utf-8") as f:
+                prev_result = json.load(f)
+        except Exception:  # noqa: BLE001
+            prev_result = None
+    result["changes"] = compute_changes(result, prev_result)
+
+    report("done", 1, 1)
+    return result
+
+
+def compute_changes(current, previous):
+    """Compare two check results and return a summary of what changed."""
+    if not previous or not isinstance(previous, dict):
+        return None
+    changes = {
+        "previous_generated_at": previous.get("generated_at", ""),
+        "new_nodes": [],
+        "removed_nodes": [],
+        "git_status_changes": [],
+        "registry_changes": [],
+        "version_state_changes": [],
+        "dirty_changes": [],
+    }
+
+    prev_git = {it["name"]: it for it in (previous.get("git") or {}).get("items", []) if isinstance(it, dict)}
+    curr_git = {it["name"]: it for it in (current.get("git") or {}).get("items", []) if isinstance(it, dict)}
+    prev_manual = {it["name"]: it for it in (previous.get("manual") or {}).get("items", []) if isinstance(it, dict)}
+    curr_manual = {it["name"]: it for it in (current.get("manual") or {}).get("items", []) if isinstance(it, dict)}
+
+    all_names = set(prev_git) | set(curr_git) | set(prev_manual) | set(curr_manual)
+
+    for name in sorted(all_names, key=str.lower):
+        in_prev_git = name in prev_git
+        in_curr_git = name in curr_git
+        in_prev_manual = name in prev_manual
+        in_curr_manual = name in curr_manual
+
+        # New node
+        if (in_curr_git or in_curr_manual) and not (in_prev_git or in_prev_manual):
+            changes["new_nodes"].append(name)
+            continue
+        # Removed node
+        if (in_prev_git or in_prev_manual) and not (in_curr_git or in_curr_manual):
+            changes["removed_nodes"].append(name)
+            continue
+
+        # Git status changes
+        if in_prev_git and in_curr_git:
+            old_s = prev_git[name].get("status", "")
+            new_s = curr_git[name].get("status", "")
+            if old_s != new_s:
+                changes["git_status_changes"].append({"name": name, "old": old_s, "new": new_s})
+            old_d = bool(prev_git[name].get("dirty", False))
+            new_d = bool(curr_git[name].get("dirty", False))
+            if old_d != new_d:
+                changes["dirty_changes"].append({"name": name, "old": old_d, "new": new_d})
+            # Registry match changes for git nodes
+            old_reg = prev_git[name].get("registry")
+            new_reg = curr_git[name].get("registry")
+            old_matched = old_reg is not None
+            new_matched = new_reg is not None
+            if old_matched != new_matched:
+                changes["registry_changes"].append({
+                    "name": name,
+                    "old": "in registry" if old_matched else "not in registry",
+                    "new": "in registry" if new_matched else "not in registry",
+                })
+
+        # Registry changes for manual nodes
+        if in_prev_manual and in_curr_manual:
+            old_m = bool(prev_manual[name].get("matched", False))
+            new_m = bool(curr_manual[name].get("matched", False))
+            if old_m != new_m:
+                changes["registry_changes"].append({
+                    "name": name,
+                    "old": "matched" if old_m else "unmatched",
+                    "new": "matched" if new_m else "unmatched",
+                })
+            old_vs = prev_manual[name].get("version_state", "")
+            new_vs = curr_manual[name].get("version_state", "")
+            if old_vs != new_vs:
+                changes["version_state_changes"].append({"name": name, "old": old_vs, "new": new_vs})
+
+    return changes
+
+
+def save_result(result):
+    os.makedirs(os.path.dirname(LATEST), exist_ok=True)
+    # Keep the previous result for the Changes tab.
+    if os.path.exists(LATEST):
+        try:
+            os.replace(LATEST, PREV)
+        except OSError:
+            pass
+    tmp = LATEST + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, LATEST)
+    return LATEST
+
+
+def main():
+    result = check_all()
+    save_result(result)
+    gc = result["git"]["counts"]
+    mc = result["manual"]["counts"]
+    print(f"Wrote {LATEST}")
+    print(f"  nodes: {result['totals']['active_nodes']} "
+          f"(git {result['totals']['git']}, Manager registry {result['totals']['manager_registry']}, "
+          f"manual {result['totals']['manual']})")
+    print(f"  git: update-available={gc['update-available']} up-to-date={gc['up-to-date']} "
+          f"local-ahead={gc['local-ahead']} error={gc['error']} no-remote={gc['no-remote']} "
+          f"dirty={result['git']['dirty']} detached={result['git']['detached']} "
+          f"registry={result['git']['registry_matched']}")
+    print(f"  manual: matched={mc['matched']} (high={mc['high']} review={mc['review']}) "
+          f"unmatched={mc['unmatched']} older={mc['older']}")
+    print(f"  took {result['duration_seconds']}s")
+
+
+if __name__ == "__main__":
+    main()
+
+
+def safety_check(name, time_limit=8, job=None):
+    """Run a basic safety scan on a node folder. Returns a dict."""
+    global CUSTOM
+    if not CUSTOM:
+        set_data_dir(load_config()["data_dir"])
+    custom = CUSTOM
+    node_path = os.path.normpath(os.path.abspath(os.path.join(custom, name)))
+    if os.path.normcase(os.path.commonpath([custom, node_path])) != os.path.normcase(custom):
+        return {"error": "Node path is not under custom_nodes."}
+    if not os.path.isdir(node_path):
+        return {"error": "Node folder not found."}
+
+    findings = []
+    started = time.monotonic()
+    files_scanned = 0
+    time_limit_hit = False
+    findings_truncated = False
+
+    def cancelled():
+        return job is not None and job.get("cancel")
+
+    def partial(status):
+        return {
+            "status": status,
+            "static_findings": findings,
+            "dependency_vulnerabilities": [],
+            "complete": False,
+        }
+
+    if job is not None:
+        job["progress"] = 5
+        job["cancel"] = job.get("cancel", False)
+    stop_scan = False
+    for root, dirs, files in os.walk(node_path):
+        if cancelled():
+            return partial("cancelled")
+        if time.monotonic() - started > time_limit:
+            time_limit_hit = True
+            break
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+        for fn in files:
+            if time.monotonic() - started > time_limit:
+                time_limit_hit = True
+                stop_scan = True
+                break
+            if not fn.endswith(".py"):
+                continue
+            path = os.path.join(root, fn)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    files_scanned += 1
+                    for i, line in enumerate(f, 1):
+                        if time.monotonic() - started > time_limit:
+                            time_limit_hit = True
+                            stop_scan = True
+                            break
+                        if len(findings) >= 20:
+                            findings_truncated = True
+                            stop_scan = True
+                            break
+                        for label, pattern in SAFETY_PATTERNS:
+                            if re.search(pattern, line):
+                                rel = os.path.relpath(path, node_path)
+                                snippet = line.strip()
+                                if len(snippet) > 160:
+                                    snippet = snippet[:160] + "..."
+                                findings.append({
+                                    "file": rel, "line": i, "issue": label,
+                                    "snippet": snippet,
+                                })
+                                if len(findings) >= 20:
+                                    findings_truncated = True
+                                    stop_scan = True
+                                    break
+                        if stop_scan:
+                            break
+            except OSError:
+                continue
+            if stop_scan:
+                break
+        if stop_scan:
+            break
+
+    if job is not None:
+        job["progress"] = 50
+    # Dependency check via OSV.dev for requirements.txt
+    vulns = []
+    req_path = os.path.join(node_path, "requirements.txt")
+    packages = []
+    if os.path.isfile(req_path):
+        try:
+            with open(req_path, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or line.startswith("-"):
+                        continue
+                    name_part = re.split(r"[<>=!~\[]", line)[0].strip()
+                    version = None
+                    m = re.search(r"==\s*([^\s;]+)", line)
+                    if m:
+                        version = m.group(1).strip()
+                    if name_part:
+                        packages.append((name_part, version))
+        except OSError:
+            pass
+    packages_total = len(packages)
+    packages = packages[:10]
+    packages_skipped = max(0, packages_total - 10)
+    packages_checked = 0
+    package_check_errors = 0
+    for pkg, version in packages:
+        if cancelled():
+            return partial("cancelled")
+        if time.monotonic() - started > time_limit:
+            time_limit_hit = True
+            break
+        try:
+            query = {"package": {"name": pkg, "ecosystem": "PyPI"}}
+            if version:
+                query["version"] = version
+            data = json.dumps(query).encode("utf-8")
+            req = Request("https://api.osv.dev/v1/query", data=data, headers={"Content-Type": "application/json"})
+            with urlopen(req, timeout=10) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+            packages_checked += 1
+            for v in result.get("vulns", [])[:3]:
+                vulns.append({"package": pkg, "version": version, "id": v.get("id", ""), "summary": (v.get("summary") or "")[:120]})
+        except Exception:
+            package_check_errors += 1
+            continue
+        if job is not None:
+            job["progress"] = min(80, job.get("progress", 50) + 5)
+
+    complete = not (
+        time_limit_hit or findings_truncated
+        or packages_skipped or package_check_errors
+    )
+    if findings or vulns:
+        status = "warning"
+    elif not complete:
+        status = "incomplete"
+    else:
+        status = "ok"
+    return {
+        "status": status,
+        "static_findings": findings,
+        "dependency_vulnerabilities": vulns,
+        "static_files_scanned": files_scanned,
+        "static_findings_truncated": findings_truncated,
+        "time_limit_hit": time_limit_hit,
+        "packages_total": packages_total,
+        "packages_checked": packages_checked,
+        "packages_skipped": packages_skipped,
+        "package_check_errors": package_check_errors,
+        "complete": complete,
+    }
+
+
+def run_safety_tools(name, job=None):
+    global CUSTOM
+    if not CUSTOM:
+        set_data_dir(load_config()["data_dir"])
+    custom = CUSTOM
+    node_path = os.path.normpath(os.path.abspath(os.path.join(custom, name)))
+    if os.path.normcase(os.path.commonpath([custom, node_path])) != os.path.normcase(custom):
+        return {"error": "Node path is not under custom_nodes."}
+    if not os.path.isdir(node_path):
+        return {"error": "Node folder not found."}
+
+    cmds = []
+    req_path = os.path.join(node_path, "requirements.txt")
+    if os.path.isfile(req_path):
+        cmds.append([sys.executable, "-m", "pip_audit", "-r", req_path])
+    cmds.append([sys.executable, "-m", "bandit", "-r", node_path])
+
+    outputs = []
+    total = len(cmds)
+    for idx, cmd in enumerate(cmds):
+        if job is not None and job.get("cancel"):
+            outputs.append("Cancelled.")
+            break
+        if job is not None:
+            job["progress"] = int((idx / total) * 90)
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            holder = {}
+
+            def target():
+                try:
+                    out, _ = proc.communicate(timeout=120)
+                    holder["out"] = out
+                    holder["rc"] = proc.returncode
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    holder["out"] = "Timed out after 120 seconds."
+                    holder["rc"] = -1
+
+            t = threading.Thread(target=target, daemon=True)
+            t.start()
+            cancelled = False
+            while t.is_alive():
+                if job is not None and job.get("cancel"):
+                    proc.kill()
+                    cancelled = True
+                    break
+                t.join(timeout=0.2)
+            if cancelled:
+                outputs.append("$ " + " ".join(cmd) + "\nCancelled.")
+                break
+            outputs.append("$ " + " ".join(cmd) + "\n" + (holder.get("out") or ""))
+            if holder.get("rc") not in (0, 1, None):
+                outputs.append(f"[exit code {holder.get('rc')}]\n")
+        except FileNotFoundError:
+            outputs.append("$ " + " ".join(cmd) + "\nTool not found. Install it first.")
+        except Exception as exc:
+            outputs.append("$ " + " ".join(cmd) + f"\nError: {exc}")
+    if job is not None:
+        job["progress"] = 100
+    return {"output": "\n\n".join(outputs)}

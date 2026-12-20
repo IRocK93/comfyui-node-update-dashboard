@@ -1,0 +1,669 @@
+# ComfyUI Node Update Dashboard
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![No dependencies](https://img.shields.io/badge/dependencies-none-45c463.svg)](#requirements)
+
+A local, read-only dashboard for ComfyUI custom nodes. It shows what needs
+an update, what ComfyUI Manager can update, and what has local changes to
+protect before you pull.
+
+[GitHub](https://github.com/IRocK93) · [Buy me a coffee](https://ko-fi.com/IRocK)
+
+## Why this tool
+
+- **See updates fast.** It checks every git-based custom node on your machine
+  and compares your commit with the remote branch head.
+- **Find manual installs that Manager can update.** It matches git and manual
+  folders against the ComfyUI Registry cache with clear evidence.
+- **Change nothing.** All checks are read-only. It never fetches, pulls,
+  installs, removes or edits a node folder, and it never changes Manager
+  state.
+- **Get a second opinion.** An optional AI review reads the git facts and the
+  incoming diff, then gives a summary, a risk level and a clear
+  recommendation. The server checks the AI text against the facts.
+- **Check a node before you trust it.** A basic safety scan looks for risky
+  code patterns and known issues in `requirements.txt`. Optional `pip-audit`
+  and `bandit` tools can run on one node folder.
+- **Runs on your computer.** Python standard library and `git` only. No
+  third-party Python packages. No external scripts, fonts or styles in the
+  page. The server listens on `127.0.0.1` only.
+
+What you get:
+
+- A summary of git updates, up-to-date nodes, manual matches and manual
+  folders with no match.
+- Search, filter chips, sorting and expandable rows with actions and copy
+  buttons.
+- A **Changes** tab that shows what changed since the last check.
+- Help and notes built into the page that explain every status and limit.
+
+## Requirements
+
+- Python 3.11 or newer (uses `tomllib` from the standard library).
+  The ComfyUI venv Python 3.12 is known to work.
+- `git` on `PATH`.
+- Network access to the git remotes (GitHub) for git checks.
+- A browser to view the dashboard.
+
+No third-party Python packages are needed. The HTML, CSS and JavaScript are
+plain files and load no external resources.
+
+## Quick start
+
+Double-click `start-dashboard.bat` in this folder. It starts the server and
+opens http://127.0.0.1:8765 in your browser. Close the window (or press
+Ctrl+C) to stop the server.
+
+The launcher finds Python in this order:
+
+1. The path in the `NODE_UPDATES_PYTHON` environment variable.
+2. `.venv\Scripts\python.exe` in this folder.
+3. `%USERPROFILE%\Documents\ComfyUI\.venv\Scripts\python.exe`.
+4. `py -3`, then `python`, on `PATH`.
+
+Or run the server by hand from this folder (macOS and Linux use the same
+command with `python3`):
+
+```bash
+python server.py
+```
+
+Open http://127.0.0.1:8765 in a browser. The server opens the browser for you
+on start; add `--no-open` to stop that.
+
+- First page load runs a check automatically when no `data/latest.json` exists.
+- Click **Refresh checks** to run a new check. Progress is shown at the top.
+- The server listens on `127.0.0.1` only. It has no login, so keep it local.
+
+Run a check without the server (writes `data/latest.json` and prints a summary):
+
+```bash
+python checker.py
+```
+
+A full check takes about 25 to 30 seconds. Most of that time is one
+`git ls-remote` call per git node, run 12 at a time.
+
+## Configuration
+
+Open **Settings** in the dashboard to change these values. **Auto-detect**
+searches for the ComfyUI folder, tests the ComfyUI port, and fills the fields.
+Check or edit the values, then click **Save**. The values are saved to
+`config.json` in this folder (`node-updates/config.json`, ignored by git).
+
+| Setting | Default | How to change |
+| --- | --- | --- |
+| ComfyUI data folder | `Documents/ComfyUI` under your home folder | Dashboard **Settings**, or `data_dir` in `config.json`. The environment variable `COMFYUI_DATA_DIR`, when set, overrides both |
+| ComfyUI port | `8188` | Dashboard **Settings**, or `comfyui_port` in `config.json`. Used by the **Install in ComfyUI** tile (it opens `http://127.0.0.1:<port>`) |
+| Dashboard (server) port | `8765` | Dashboard **Settings**, or `port` in `config.json`. A new port works after a server restart. `--port` still overrides it for one run |
+| Checker output file | `<project>/data/latest.json` | `LATEST` in `checker.py` |
+| Server host | `127.0.0.1` | `--host` (not recommended to expose) |
+| Git worker count | `12` | `GIT_WORKERS` in `checker.py` |
+| Network timeout per remote | `30` seconds | `NETWORK_TIMEOUT` in `checker.py` |
+
+The data folder must contain `custom_nodes/` and
+`user/__manager/batch_history/` / `user/__manager/cache/`.
+Relative paths are not resolved from the project folder, so use an absolute
+path in `COMFYUI_DATA_DIR`.
+
+Example for another install (PowerShell):
+
+```powershell
+$env:COMFYUI_DATA_DIR = "D:\ComfyUI"
+python server.py --port 8766
+```
+
+## Files
+
+```
+node-updates/
+├─ README.md            This guide: setup, rules, API, data schema
+├─ HANDOVER.md          Project state, decisions, findings, next steps
+├─ .gitignore           Runtime output and Python cache
+├─ LICENSE              MIT license
+├─ checker.py           Scan, git checks, registry matching, writes data/latest.json
+├─ server.py            Local HTTP server, background refresh runner, settings API
+├─ config.json          Saved settings (created by Settings; optional)
+├─ start-dashboard.bat  Windows launcher: starts the server and opens the page
+├─ static/
+│  ├─ index.html        Dashboard page
+│  ├─ style.css         Dashboard styles (dark theme, responsive)
+│  └─ app.js            Filters, search, sort, expand rows, copy, export, polling
+├─ tests/
+│  └─ test_review_rules.py  Stdlib tests for review and safety rules
+└─ data/
+   └─ latest.json       Latest check result (generated; safe to delete)
+```
+
+The project has no build step. Edit a file, then restart the server if you
+changed Python code. Static files are re-read on each request, so a browser
+reload picks up HTML/CSS/JS edits.
+
+## How the checks work
+
+### 1. Source classification
+
+For each active folder under `<DATA>/custom_nodes` (same rules as
+`troubleshooting/tools/collect.py`):
+
+| Source | Marker in the folder |
+| --- | --- |
+| `git` | a `.git` folder or file exists |
+| `manager-registry` | no `.git`, but a `.tracking` file exists |
+| `manual` | neither exists |
+
+Folders that start with `.` and `__pycache__` are skipped. Disabled node
+folders are not scanned.
+
+### 2. Git checks
+
+For each `git` folder, the checker runs these read-only commands:
+
+1. `git -C <folder> status --porcelain=v1 --untracked-files=no -b`
+   gives the branch, upstream, ahead/behind counts against the last fetch,
+   and whether tracked files have uncommitted changes (`dirty`).
+2. `git -C <folder> show -s --format=%H%n%cI HEAD`
+   gives the full local commit hash and the last local commit date.
+3. `git -C <folder> config --get remote.origin.url` gives the remote URL
+   (falls back to `git remote get-url origin`).
+4. `git -C <folder> ls-remote --symref <remote> HEAD refs/heads/<branch>`
+   gives the remote HEAD, the remote default branch, and the hash of the
+   branch with the local name. This is the only network call.
+5. `git -C <folder> merge-base --is-ancestor <remote-hash> <local-head>`
+   (and `rev-list --count <remote-hash>..HEAD` for the ahead count) when the
+   hashes differ.
+
+Status values:
+
+| Status | Rule |
+| --- | --- |
+| `update-available` | Remote target hash differs from local HEAD and is not an ancestor of local HEAD (or the remote hash is not in local history). |
+| `up-to-date` | Remote target hash equals local HEAD. |
+| `local-ahead` | Remote target hash is an ancestor of local HEAD. `ahead_count` shows local-only commits when known. |
+| `error` | A git command failed or timed out. `error` has the cleaned message. |
+| `no-remote` | The git folder has no origin remote. |
+
+Edge cases and notes:
+
+- **Branch missing on remote:** if `refs/heads/<branch>` is absent, the
+  checker compares with the remote HEAD, sets `note`, and keeps the status
+  rule above (so an old local branch name can show `update-available`).
+- **Detached HEAD:** the checker compares with the remote HEAD and adds a
+  note that `git pull` does not update a detached folder.
+- **Dirty folders:** uncommitted changes are reported in `dirty` and shown
+  in the UI. They do not hide or change the status.
+- **Untracked files are ignored** for `dirty` (same as `collect.py`).
+- **Remote check failures** are reported, not retried. Common failures are
+  GitHub "repository not found" responses for removed or renamed repos.
+- **Credentials** in remote URLs are removed before the URL is stored or
+  shown (`https://user:pass@host/...` becomes `https://host/...`).
+- `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and an SSH batch mode are
+  set for network calls so git cannot hang on a login prompt.
+
+### 3. Registry matching (git and manual installs)
+
+The same matching rules run for two groups:
+
+- **Manual folders:** the result decides the **Manual installs** tab
+  (`matched`, `unmatched`, version state).
+- **Git folders:** the result is extra information only. It is stored in
+  `git.items[].registry` and shown as a **ComfyUI Manager** badge, a detail
+  block, and the **ComfyUI Manager** chip. It never changes the git status.
+  For git folders the checker also adds the git remote URL as a repository
+  candidate (score 97, evidence "Git remote URL equals the registry pack
+  repository."). Duplicate URLs are checked once.
+
+Matching uses only the folder name, `pyproject.toml` and (for git) the git
+remote URL, compared with the registry cache below. README links are not
+used.
+
+Manager's own state labels every manual folder as `cnr` with version
+`unknown`. That is **not** a registry match; it only means the folder has no
+`.tracking` file. The checker matches against the real registry cache.
+
+Registry source: the newest `*_nodes.json` file in
+`<DATA>/user/__manager/cache/` (the list ComfyUI-Manager downloads from the
+ComfyUI Registry). The checker reads:
+
+- `id`, `name`, `repository`
+- `latest_version.version` (shown as the registry latest version)
+- `downloads`, `github_stars`, `latest_version.createdAt`, `status`
+
+Entries with status `NodeStatusBanned` are skipped.
+
+Metadata read from the node folder (`pyproject.toml`):
+
+- `[project] name` and `version`
+- `[project.urls]` values (first match of Repository / Source / Source Code /
+  Code / GitHub, or Homepage)
+- `[tool.comfy] PublisherId` and `DisplayName`
+
+Matching rules, strongest first:
+
+| Score | Evidence |
+| --- | --- |
+| 100 | Folder name equals registry pack id (case-insensitive) |
+| 98 | `pyproject.toml` project name equals registry pack id |
+| 97 | A repository URL (`pyproject.toml` URL or, for git nodes, the git remote URL) equals the registry pack repository |
+| 96 | Folder name equals registry pack name |
+| 92 | `pyproject.toml` project name equals registry pack name |
+
+All rules are exact matches. Loose "remove separators" rules were removed
+because they gave 3 wrong matches with a different repository (for example
+`ComfyUI-llama-cpp` to the `comfyui-llamacpp` pack). When a pack name equals
+its id, only one evidence line is added.
+
+Only the best candidate per folder is kept. If two packs tie, the one with
+more downloads wins. If several evidence lines point at the same pack, all of
+them are listed in `evidence`.
+
+README links are **not** used. They often point to dependency packs; a trial
+matched `ComfyUI_JoyAI_Echo_GGUF_Nodes` to `ComfyUI-GGUF` (a dependency)
+through a README link, which was wrong.
+
+Version comparison (`version_state`): leading numeric version segments are
+compared (`2.6.5` vs `2.7.2`). Values: `older` (registry newer), `same`,
+`newer` (local newer), `local-version-unknown`, `review` (non-numeric
+versions differ), `unknown` (no registry version).
+
+## Data output: `data/latest.json`
+
+The checker writes one JSON file with this shape (some fields omitted here):
+
+```json
+{
+  "version": "1.3.0",
+  "generated_at": "2026-12-19T10:27:43+11:00",
+  "duration_seconds": 24.1,
+  "paths": {
+    "custom_nodes": "C:\\ComfyUI\\custom_nodes",
+    "manager_history": "...\\user\\__manager\\batch_history",
+    "registry_cache": "...\\user\\__manager\\cache\\881334633_nodes.json"
+  },
+  "totals": {
+    "active_nodes": 455, "git": 218, "manager_registry": 219, "manual": 18
+  },
+  "git": {
+    "checked_at": "...",
+    "counts": {
+      "update-available": 61, "up-to-date": 152, "local-ahead": 2,
+      "error": 3, "no-remote": 0
+    },
+    "dirty": 15,
+    "detached": 3,
+    "registry_matched": 137,
+    "items": [
+      {
+        "name": "ComfyUI_Eclipse",
+        "path": "...\\custom_nodes\\ComfyUI_Eclipse",
+        "checked_at": "...",
+        "status": "update-available",
+        "dirty": true,
+        "branch": "master",
+        "detached": false,
+        "remote": "https://github.com/r-vage/ComfyUI_Eclipse",
+        "local_head": "1a7abb757ef0de9b1ceb5856e7030f11bbff2746",
+        "local_commit": "1a7abb7",
+        "remote_head": "acb3673dca6e64a27c46cba5dbe740113f7b1edd",
+        "remote_commit": "acb3673",
+        "default_branch": "refs/heads/main",
+        "commit_date": "2026-10-05T09:21:00+11:00",
+        "tracking_ahead": 0,
+        "tracking_behind": 0,
+        "ahead_count": null,
+        "note": "Branch 'master' is not on the remote (remote default: main). Compared with the remote HEAD.",
+        "error": "",
+        "registry": {
+          "pack": {
+            "id": "no8d-controls",
+            "name": "NO8D-controls",
+            "version": "1.6.0",
+            "repository": "https://github.com/no8d/ComfyUI-NO8D-controls",
+            "github_stars": 328, "downloads": 3666,
+            "created_at": "2026-12-01T16:08:51.623430Z", "status": "NodeStatusActive"
+          },
+          "confidence": "high",
+          "evidence": [
+            "pyproject.toml project name equals the registry pack id.",
+            "pyproject.toml repository URL equals the registry pack repository."
+          ]
+        }
+      }
+    ]
+  },
+  "manual": {
+    "checked_at": "...",
+    "counts": {
+      "total": 18, "matched": 3, "high": 3, "review": 0,
+      "unmatched": 15, "older": 2, "same": 1
+    },
+    "registry": {
+      "cache_file": "...\\cache\\881334633_nodes.json",
+      "cache_mtime": "2026-12-19T04:48:00+11:00",
+      "pack_count": 6993
+    },
+    "items": [
+      {
+        "name": "ComfyUI-H3-Multishot",
+        "path": "...\\custom_nodes\\ComfyUI-H3-Multishot",
+        "matched": true,
+        "confidence": "high",
+        "evidence": ["Folder name equals the registry pack id."],
+        "pack": {
+          "id": "comfyui-h3-multishot",
+          "name": "H3 Multishot",
+          "version": "2.7.2",
+          "repository": "https://github.com/jlucasmcrell/ComfyUI-H3-Multishot",
+          "github_stars": 0, "downloads": 0,
+          "created_at": "...", "status": "NodeStatusActive"
+        },
+        "local": {
+          "project_name": "comfyui-h3-multishot",
+          "version": "2.6.5",
+          "repository": "https://github.com/jlucasmcrell/ComfyUI-H3-Multishot",
+          "publisher": "joeygambino",
+          "display_name": "H3 Multishot"
+        },
+        "version_state": "older",
+        "manager_label": {"install_method": "cnr", "version": "unknown"}
+      }
+    ]
+  }
+}
+```
+
+Notes for consumers:
+
+- `version` is the checker's data format version.
+- `git.items[].status` is one of the five statuses above.
+- `git.items[].registry` is `null` when no registry pack matches, or an
+  object with `pack` (same shape as `manual.items[].pack`), `confidence`
+  and `evidence`. `git.registry_matched` counts the non-null entries.
+  This field is extra information; it does not change `status`.
+- `manual.items[].pack` is `null` when `matched` is `false`.
+- `manager_label` is copied from the newest Manager batch record and may be
+  empty for folders added after that snapshot.
+- Arrays are sorted by folder name (case-insensitive).
+- The UI reads this file through `GET /api/data`.
+
+## HTTP API
+
+The server is a standard `ThreadingHTTPServer`. All responses are
+`Cache-Control: no-store`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/` | Dashboard page (`static/index.html`) |
+| `GET` | `/static/<file>` | Static file from `static/` (flat names only) |
+| `GET` | `/api/data` | Latest `data/latest.json`, or `{"empty": true}` if no check ran yet |
+| `GET` | `/api/status` | Refresh state (see below) |
+| `POST` | `/api/refresh` | Start a background check if one is not running. Returns `202` when started, `200` when one is already running |
+| `GET` | `/api/settings` | Current settings: `data_dir`, `port`, `comfyui_port`, `env_override`, `info` (node folder count, registry cache) |
+| `GET` | `/api/settings/detect` | Auto-detect (read-only): `settings`, valid ComfyUI folders found (`candidates`), the best `data_dir`, and the first ComfyUI port that answers (0 if none) |
+| `POST` | `/api/settings` | Save `{data_dir, port, comfyui_port}` to `config.json`. Validates the folder (`custom_nodes` must exist) and the ports. Returns `400` with `error` on a bad value; else `{saved, data_changed, restart_required, settings}` |
+| `POST` | `/api/settings/validate` | Light validation of a folder path: returns whether `custom_nodes` exists and whether the Manager registry cache is present. Does not start a full check |
+| `POST` | `/api/ai/review` | Review one node update with the configured AI model. Body: `{"name": "<node>"}`. Returns the checked review, the raw reply, the git context, `facts` (system facts for the UI), `parsed_ok`, and `model_input.messages` (the exact system and user messages sent to the model) |
+| `POST` | `/api/ai/chat` | Send chat messages through the backend. Body: `{"messages": [...], "node": "<optional node>"}` |
+| `POST` | `/api/safety/start` | Start a basic safety scan for one node. Returns `{"job": "<id>"}` |
+| `GET` | `/api/safety/status?job=<id>` | Safety scan progress, result, system `facts`, and AI feedback |
+| `POST` | `/api/safety/cancel` | Ask a running safety scan to stop. Body: `{"job": "<id>"}` |
+| `POST` | `/api/safety/tools/start` | Start pip-audit and bandit on one node folder. Body: `{"name": "<node>"}`. Tools must be installed in the same Python as the dashboard. No files are changed |
+| `GET` | `/api/safety/tools/status?job=<id>` | Safety tools progress and output |
+| `POST` | `/api/safety/tools/cancel` | Ask a running safety tools job to stop. Body: `{"job": "<id>"}` |
+
+`GET /api/status` returns:
+
+```json
+{
+  "running": false,
+  "phase": "done",
+  "done": 1,
+  "total": 1,
+  "started_at": "2026-12-19T10:27:19+11:00",
+  "finished_at": "2026-12-19T10:27:43+11:00",
+  "error": "",
+  "has_data": true
+}
+```
+
+`phase` values: `starting`, `scan`, `git` (`done`/`total` count git nodes),
+`manual`, `done`. Only one refresh can run at a time. A new result replaces
+`data/latest.json` atomically (write to `.tmp`, then rename). A failed check
+leaves the previous `data/latest.json` in place and reports `error`.
+
+## Dashboard features
+
+- **Launcher:** `start-dashboard.bat` starts the server and the server opens
+  the page in your browser.
+- Four summary cards (click a card to jump to the matching list):
+  git updates available, git up to date, manual registry matches, manual no
+  match. Each card has a round **?** button with a short note about the card.
+- Each panel heading has a round **?** button that explains the table, the
+  columns and the action tiles.
+- Open rows show **action tiles** with an icon instead of a long text block:
+  GitHub icon = open the repository, ComfyUI icon = do the step in ComfyUI
+  Manager, copy icon = copy the terminal command, box icon = copy the pack
+  id, AI icon = **Ask AI about this update**, warning icon = **Safety scan**,
+  shield icon = **Safety tools** (run pip-audit and bandit checks). Evidence
+  is folded under **Why it matches** (`<details>`).
+- **Git nodes** tab: search, status chips (including **ComfyUI Manager** when
+  any git node matches), sort (updates first, name, recent local commit),
+  expandable rows with commits, branch note, dirty warning, error text, and
+  a copy button for `git -C "<folder>" pull --ff-only`. A git node that also
+  matches a registry pack gets a **ComfyUI Manager** badge and a detail block
+  with the pack id, registry latest version and evidence.
+- **Manual installs** tab: registry cache note, search, chips (all, matched,
+  no match), sort, expandable rows with match evidence, local metadata,
+  Manager label, steps to move a matched folder under Manager control, and a
+  copy button for the pack id.
+- **Help** button: opens a window that explains the purpose, the steps to use the page, and every component on the screen. Close it with the ✕ button, the Esc key, or a click outside the window.
+- **Settings** button: opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. **Auto-detect** fills the values it finds; you can confirm or edit them before **Save**. A folder change starts a new check. A port change needs a server restart. The ComfyUI port makes the ComfyUI action tiles open ComfyUI in the browser.
+- **Refresh checks** with progress bar and button lock while running.
+- **Difference-only refresh**: after each refresh, a **Changed** chip appears in
+  both Git and Manual tabs when items changed status, registry match,
+  evidence or version since the last check. Click it to see only the changed
+  rows. A note shows how many folders were removed since the last refresh.
+- **Stale-data signal**: the top bar shows how long ago the last check finished
+  (e.g., "23 min ago") and warns "— data may be old" when older than 30 min.
+- **Open a row in a new tab**: each detail row has an **Open this row** tile
+  that opens a URL like `http://127.0.0.1:8765/#git?q=<folder-name>` in a new
+  tab. It lands on the right tab with that row searched.
+- **Possible match help**: a manual row with a possible match shows how to
+  verify it (compare the folder's `pyproject.toml` project name and repository
+  URL with the registry pack).
+- **Export JSON** downloads the current result.
+- Notes section at the bottom explains every status and the limits.
+- Tab is reflected in the URL hash (`#git`, `#manual`).
+- No external fonts, scripts, images or network calls from the page.
+
+## Limits and known behaviour
+
+- Git checks show the remote head, not the commit date, changelog or size of
+  the update. Use the repo link in a row for details.
+- `git ls-remote` cannot tell if a new remote commit conflicts with local
+  changes. The UI warns when a folder is dirty.
+- The registry list is only as fresh as Manager's cache. A very new or
+  unpublished pack can be missing until Manager refreshes the cache.
+- Matching is deliberately conservative (folder name, `pyproject.toml`, and
+  the git remote URL for git nodes only). A manual folder with an unrelated
+  folder name and no `pyproject.toml` match is reported as unmatched.
+-   The git registry match is information only. It does not prove that
+  Manager installed the folder or that Manager can update it safely.
+- A match by name only can point to a different repository (for example a
+  fork or a copy). Compare the row's repository link with the registry pack
+  repository. In one full check, about 5 of 137 git matches had a different
+  repository; most were the same author with a renamed repository.
+- The checker runs on Windows paths by default but uses `os.path`, so it
+  works with `COMFYUI_DATA_DIR` on other systems too.
+- The server has no authentication and should stay on `127.0.0.1`.
+- There is no history database; each refresh overwrites `data/latest.json`.
+- The safety scan is basic. It is a text-pattern search plus an OSV.dev lookup,
+  not a security audit. It cannot prove that a node is safe.
+- AI review and safety feedback can be wrong. The server removes claims that
+  disagree with git facts or with the scan result, but it cannot check every
+  sentence.
+- AI calls send node context to the endpoint you configure. With an online
+  endpoint, that data leaves this computer. The API key stays on this
+  computer and is never sent to the browser.
+- The review diff is cut at file boundaries at about 8,000 characters. The
+  result states which files have no shown diff and the AI is asked to list
+  them under limits. Files without a shown diff are not reviewed by the AI.
+- `dirty_files` contains tracked files only. Untracked files are reported
+  separately in `untracked_files`, and both count for overwrite overlap.
+- The review runs `git fetch --depth=50 --no-tags` into `FETCH_HEAD` to read
+  the incoming changes. It does not change the working tree or the branch.
+- The safety tools need `pip-audit` and `bandit` in the dashboard Python:
+  `python -m pip install pip-audit bandit`.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `error while attempting to bind on address` / port in use | Change **Dashboard port** in Settings (restart the server after), or run once with `--port 8766` and open http://127.0.0.1:8766 |
+| Page shows "No registry cache found" | Start ComfyUI Manager once so it downloads the registry list into `user/__manager/cache`, then refresh |
+| Many git rows show `Check failed` | Check network access to GitHub, DNS and proxy settings. Open a row to see the exact git error |
+| Check is slow or stuck on a phase | Normal is about 30 seconds. Network timeouts are 30 seconds per repo and run 12 at a time |
+| `python` cannot find the file | Run from an absolute path as shown in Quick start, and use the venv Python |
+| Server shows old results after editing code | Restart `server.py` (Python modules are loaded once) |
+| `data/latest.json` was deleted | It is recreated on the next check; the page starts a check on load when the file is missing |
+
+## AI assistant (optional)
+
+The dashboard can call an AI model through the backend. The API key never
+reaches the browser.
+
+- **Ask AI about this update** tile: reviews the update, local changes,
+  overwrite risk, and whether the same fix is already upstream.
+  How it works:
+  - **Fact pack first.** The server computes facts from git before the AI
+    call: local and upstream commit hashes, incoming commit list, changed
+    file count, which files have a shown diff and which were cut, fast-forward
+    state, local commits ahead, tracked uncommitted files, untracked files,
+    local diff cut state, and the overlap between local files and the update.
+  - **The model gets these facts.** The user message starts with a short
+    **System facts (from git)** list, then the context JSON. The system prompt
+    gives a data dictionary, an evidence rule, a risk and recommendation
+    policy, and the JSON fields. It says: base local-change statements only
+    on `dirty_files`, `untracked_files`, `local_diff` and `computed_facts`.
+  - **Result fields.** `summary`, `changes` (list), `risk`, `risk_reason`,
+    `recommendation` (`update`, `skip` or `review`), `reason`, `conflicts`,
+    `evidence` (list), `limits`, and `notes`. The server computes
+    `local_changed_files`, `local_changes`, `overwritten_files`,
+    `recommendation_text`, `validation_notes` and `parsed_ok`.
+  - **Server checks.** The server shows a **System facts** block in the UI.
+    It sets the recommendation to `review` when the update overlaps local
+    files (tracked or untracked), when the branch is not fast-forward, when
+    the AI reply is not valid JSON, or when a `skip` reason relies on a false
+    local-change claim. It removes evidence that cites files not in the
+    change set or local files, and adds a note when the AI text names unknown
+    files or when the diff was cut. When no local changes exist, it removes
+    false local-change and overwrite claims but keeps advice clauses such as
+    "Back up local files before you update" unless the same clause states a
+    false fact. When local changes do exist, true local-change statements are
+    kept and the server adds the overlap files to `conflicts` when missing.
+  - **Prompt and raw reply.** The result includes **Message sent to the AI
+    model**: open it to read the exact system and user text. If the reply is
+    not valid JSON, the UI shows the raw reply and the system facts.
+  - **Token limit.** The default `max_tokens` is 4096, enough for the longer
+    JSON reply with evidence and limits.
+- **Safety scan**: a basic text-pattern scan of Python files plus an OSV.dev
+  check of `requirements.txt`. The scan reports the matched code line and
+  whether the scan was complete (time limit, 20-finding cap, 10-package cap,
+  failed OSV queries). The server shows a **System facts** block from the
+  scan itself, separate from the AI text. The server removes AI claims about
+  issues that the scan did not report, removes claims that a node is safe,
+  and adds a note when the scan is incomplete or the AI text lacks the
+  basic-scan disclaimer. Advice clauses such as "Use subprocess with
+  shell=False" are kept unless the same clause states a false fact.
+  PyTorch `.eval()` calls are not reported as `eval/exec`.
+- **Safety tools** tile: runs `pip-audit` and `bandit` on one node folder
+  and shows their output. It asks for confirmation first. No files are
+  changed. Both tools must be installed in the same Python as the dashboard.
+- **Chat**: ask follow-up questions about a node.
+- **Settings**: enable AI, set base URL, model, temperature, max tokens,
+  and save or clear the API key.
+
+The AI text is a helper, not a fact source. The server checks the fields that
+can be computed from git or from the scan, but an AI model can still make
+mistakes. Always check the system facts and the code before you update or
+trust a node.
+
+## Integration contract with `troubleshooting/`
+
+The side project is separate now. To attach it later, use one of these paths:
+
+1. **Read the JSON.** Load `node-updates/data/latest.json` from
+   `troubleshooting/tools/collect.py` and use `git.counts`, `git.items`,
+   `manual.counts`, `manual.items`.
+2. **Import the checker.** Add `node-updates` to `sys.path` and call
+   `checker.check_all()`; it returns the same dict as the JSON file and uses
+   only the standard library. `checker.classify(path)` and
+   `checker.manager_state()` follow the same rules as `collect.py`.
+
+Suggested mapping if the results are added to `troubleshooting/` later:
+
+- `custom-nodes.csv`: add `has_update` / `git_status` from
+  `git.items[].status` (key: folder name).
+- `install-sources.md`: add a `manual` match column (pack id + latest
+  version) from `manual.items`.
+- `environment.md`: add a short "updates available" summary from
+  `git.counts` and `manual.counts`.
+
+## Sharing this folder
+
+Before you share or publish this project:
+
+- Keep `config.json` local. It can contain an API key and your folder paths.
+  It is listed in `.gitignore`.
+- Keep `data/latest.json` and `data/latest.prev.json` local. They contain your
+  folder paths and node list. Both are listed in `.gitignore`.
+- Do not publish `__pycache__/` or `*.pyc` files.
+- The default data folder is `Documents/ComfyUI` under your home folder. If
+  your ComfyUI folder is different, set it in Settings or with
+  `COMFYUI_DATA_DIR`.
+- The dashboard is a local tool. It has no login and no access control. Do not
+  expose it to a network.
+
+## Development notes
+
+- Change code, then run the checks below.
+- Keep the checker standard-library-only unless there is a strong reason.
+- Keep the page free of external resources.
+- Bump `APP_VERSION` in `checker.py` when the JSON shape changes in a way
+  that consumers must know about.
+- Keep this folder independent of `troubleshooting/` and of any chat history.
+
+Checks:
+
+```bash
+python -m py_compile checker.py server.py
+node --check static/app.js
+python checker.py
+```
+
+The review and safety rules have standard-library unit tests:
+
+```bash
+python -m unittest discover -s tests
+```
+
+The tests do not need the network or the AI model. A page load and a live
+review are the current end-to-end verification.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+## Links
+
+- GitHub: <https://github.com/IRocK93>
+- Buy me a coffee: <https://ko-fi.com/IRocK>
+
+## Console control
+
+- Press **Ctrl +C** in the server window to stop the dashboard.
+- To start the dashboard in one line, double‑click `start-dashboard.bat` or run:
+  ```bash
+  python server.py
+  ```

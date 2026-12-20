@@ -1,0 +1,1916 @@
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[ch]));
+
+const safeUrl = (value) => {
+  const s = String(value || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+};
+
+const GIT_STATUS = {
+  'update-available': { label: 'Update available', cls: 'amber' },
+  'up-to-date': { label: 'Up to date', cls: 'green' },
+  'local-ahead': { label: 'Local commits ahead', cls: 'blue' },
+  'error': { label: 'Check failed', cls: 'red' },
+  'no-remote': { label: 'No remote', cls: 'grey' },
+};
+
+const GIT_FILTERS = [
+  ['all', 'All'],
+  ['update-available', 'Update available'],
+  ['up-to-date', 'Up to date'],
+  ['local-ahead', 'Local ahead'],
+  ['error', 'Check failed'],
+  ['no-remote', 'No remote'],
+  ['registry', 'ComfyUI Manager'],
+  ['dirty', 'Dirty'],
+];
+
+const GIT_CHIP_HELP = {
+  all: 'Show every git-based node.',
+  'update-available': 'Remote has a commit your local folder does not have.',
+  'up-to-date': 'Local commit equals the remote branch head.',
+  'local-ahead': 'Remote head is already in your history; you have extra local commits.',
+  error: 'The remote could not be read (network or repository problem).',
+  'no-remote': 'No origin remote is configured.',
+  registry: 'The folder also matches a pack in the ComfyUI Registry cache.',
+  dirty: 'The folder has uncommitted changes in tracked files.',
+};
+
+const MANUAL_CHIP_HELP = {
+  all: 'Show every manual folder.',
+  matched: 'The folder matches a pack in the ComfyUI Registry cache.',
+  review: 'A possible match; check the folder by hand before trusting it.',
+  unmatched: 'No matching pack found in the registry cache.',
+};
+
+const VERSION_STATE = {
+  older: ['amber', 'Registry newer'],
+  same: ['green', 'Same as latest'],
+  newer: ['blue', 'Local newer'],
+  'local-version-unknown': ['grey', 'Local version unknown'],
+  review: ['grey', 'Check versions'],
+  unknown: ['grey', 'No registry version'],
+};
+
+const ICONS = {
+  ai: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11A1.5 1.5 0 0 1 15 4.5v6A1.5 1.5 0 0 1 13.5 12H9l-3 2.5V12H2.5A1.5 1.5 0 0 1 1 10.5v-6A1.5 1.5 0 0 1 2.5 3Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  github: '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>',
+  comfy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="5" height="4" rx="1.2" fill="currentColor"/><rect x="10" y="2" width="5" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="5.5" y="10" width="5" height="4" rx="1.2" fill="currentColor" opacity="0.6"/><path d="M6 4h4M3.5 6v2.2h4.2M12.5 6v1.2h-4.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+  copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.6C11 2.7 10.3 2 9.4 2H3.6C2.7 2 2 2.7 2 3.6v6.8C2 11.3 2.7 12 3.6 12H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>',
+  registry: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 14 4.4v7.2L8 14.8 2 11.6V4.4L8 1.2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M2 4.4 8 7.6l6-3.2M8 7.6v7.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+  check: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m5 8.2 2.1 2.1L11 6.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warn: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 14.8 13.6H1.2L8 1.8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v3.6M8 11.6v.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  shield: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 4v4.5c0 3-2.3 5.5-5.5 6.5-3.2-1-5.5-3.5-5.5-6.5V4L8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 8.2 7.2 9.9 10.8 6.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  folder: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.2A1.7 1.7 0 0 1 3.2 2.5h3.1l1.5 1.7h5a1.7 1.7 0 0 1 1.7 1.7v6.4a1.7 1.7 0 0 1-1.7 1.7H3.2a1.7 1.7 0 0 1-1.7-1.7V4.2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  link: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 4.8 11.2a2.2 2.2 0 0 1-3.1-3.1l1.7-1.7M9.5 6.5l1.7-1.7a2.2 2.2 0 0 1 3.1 3.1l-1.7 1.7M5.4 10.6l5.2-5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+const shortRepo = (url) => String(url)
+  .replace(/^https?:\/\/(www\.)?/i, '')
+  .replace(/\.git$/i, '')
+  .replace(/\/$/, '');
+
+function tile({ icon, title, sub, href, copy, action, tone, hold }) {
+  const inner = `<span class="act-ico">${ICONS[icon] || ''}</span><span class="act-text"><span class="act-title">${esc(title)}</span>${sub ? `<span class="act-sub">${esc(sub)}</span>` : ''}</span>`;
+  if (href) return `<a class="action-tile ${tone || ''}" href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(href)}">${inner}</a>`;
+  const aiReview = !!(action && action.startsWith('ai-review:'));
+  if (hold && copy) return `<button class="action-tile hold-copy holdable ${tone || ''}" type="button" data-copy="${esc(copy)}" data-hold-update="${esc(hold)}" title="Click to copy, hold 1.5s to run">${inner}<span class="hold-gauge"></span></button>`;
+  if (copy) return `<button class="action-tile copy-btn ${tone || ''}" type="button" data-copy="${esc(copy)}" title="Click to copy: ${esc(copy)}">${inner}</button>`;
+  if (hold) return `<button class="action-tile hold-update holdable ${tone || ''}" type="button" data-hold-update="${esc(hold)}" title="Hold for 1.5 seconds to run">${inner}<span class="hold-gauge"></span></button>`;
+  if (action) return `<button class="action-tile action-btn ${aiReview ? 'ai-review' : ''} ${tone || ''}" type="button" data-action="${esc(action)}" title="${esc(title)}">${inner}</button>`;
+  return `<div class="action-tile static ${tone || ''}">${inner}</div>`;
+}
+
+const hint = (icon, tone, text) => `<p class="hint ${tone || ''}"><span class="hint-ico">${ICONS[icon] || ''}</span><span>${text}</span></p>`;
+
+const INFO = {
+  'card-git-updates': {
+    title: 'Git updates available',
+    sub: 'Summary card',
+    body: '<p>Counts git-based folders whose remote repository has a commit that your local folder does not have.</p><p>Click the card to open <strong>Git nodes</strong> with the <strong>Update available</strong> filter on.</p><p class="help-note">To update one node, open its row and use ComfyUI Manager, or copy the git command. This page never changes files.</p>',
+  },
+  'card-git-ok': {
+    title: 'Git nodes up to date',
+    sub: 'Summary card',
+    body: '<p>Counts git-based folders whose local commit equals the remote branch head.</p><p>The small line under the number shows how many are <strong>local ahead</strong>, <strong>failed</strong>, or have <strong>local changes</strong>.</p><p>Click the card to open <strong>Git nodes</strong> with the <strong>Up to date</strong> filter on.</p>',
+  },
+  'card-manual-match': {
+    title: 'Manual installs with a registry match',
+    sub: 'Summary card',
+    body: '<p>Counts manual folders that match a pack in the ComfyUI Registry cache. A manual folder has no <code>.git</code> folder and no <code>.tracking</code> file.</p><p>A match means ComfyUI Manager can install and update the pack.</p><p>Click the card to open <strong>Manual installs</strong> with the <strong>Matched</strong> filter on.</p>',
+  },
+  'card-manual-unmatched': {
+    title: 'Manual installs with no registry match',
+    sub: 'Summary card',
+    body: '<p>Counts manual folders that match no pack in the registry cache.</p><p>ComfyUI Manager cannot update these folders. Update them by hand from their source.</p><p>Click the card to open <strong>Manual installs</strong> with the <strong>No match</strong> filter on.</p>',
+  },
+  'panel-git': {
+    title: 'Git-based custom nodes',
+    sub: 'Git nodes panel',
+    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>ComfyUI Manager</strong> = the folder also matches a ComfyUI Registry pack.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = update in ComfyUI Manager, <strong>Copy icon</strong> = copy the git command.</p>',
+  },
+  'panel-manual': {
+    title: 'Manual installs',
+    sub: 'Manual installs panel',
+    body: '<p>Each row is one manual folder, compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+  },
+  'ai-assistant': {
+    title: 'AI assistant',
+    sub: 'Optional feature',
+    body: '<p>Uses your configured OpenAI-compatible endpoint to review a node update or answer questions.</p><p><strong>What is sent to the model:</strong></p><ul><li>For a node review: the node name, folder path, branch, commit hashes, remote URL, commit list, changed file list, the update diff (cut at file boundaries at about 8,000 characters), local uncommitted and untracked files, the local diff, and the system facts. The review result shows the exact system and user messages that were sent to the model.</li><li>For chat with a node selected: the same update context above.</li><li>For general chat: the ComfyUI folder paths and the dashboard version, plus your messages.</li></ul><p><strong>How the result is checked:</strong> the server shows <strong>System facts (from git)</strong> from the git data. It checks the recommendation against the facts: local file overlap, a branch that is not fast-forward, a cut diff, or a false local-change claim moves the recommendation to <strong>review</strong>. Evidence that cites unknown files is removed. System checks are listed under the AI text.</p><p><strong>Important:</strong> The model runs on the endpoint you choose. With an online endpoint, this data leaves your computer. The API key is stored only in config.json on this computer. No files are changed by the review.</p>',
+  },
+};
+
+const AI_PRESETS = {
+  local: [
+    { id: 'ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', model: 'llama3.1' },
+    { id: 'lmstudio', name: 'LM Studio', url: 'http://127.0.0.1:1234/v1', model: 'local-model' },
+    { id: 'jan', name: 'Jan', url: 'http://127.0.0.1:1337/v1', model: 'jan' },
+    { id: 'localai', name: 'LocalAI', url: 'http://127.0.0.1:8080/v1', model: 'gpt-4' },
+    { id: 'custom', name: 'Custom', url: '', model: '' },
+  ],
+  online: [
+    { id: 'openai', name: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    { id: 'openrouter', name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    { id: 'groq', name: 'Groq', url: 'https://api.groq.com/openai/v1', model: 'llama-3.1-8b-instant' },
+    { id: 'together', name: 'Together', url: 'https://api.together.xyz/v1', model: 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo' },
+    { id: 'custom', name: 'Custom', url: '', model: '' },
+  ],
+};
+
+function aiPresetList(mode) { return AI_PRESETS[mode] || AI_PRESETS.local; }
+function aiPresetById(mode, id) { return aiPresetList(mode).find((p) => p.id === id) || aiPresetList(mode)[0]; }
+
+const state = {
+  data: null,
+  tab: 'git',
+  gitFilter: 'all',
+  gitQuery: '',
+  gitSort: 'updates-first',
+  manualFilter: 'all',
+  manualQuery: '',
+  manualSort: 'matched-first',
+  expanded: new Set(),
+  infoTrigger: null,
+  settings: null,
+  ai: null,
+  chatMessages: [],
+  chatNode: null,
+  polling: false,
+  pollTimer: null,
+};
+
+const comfyUrl = () => (
+  state.settings && state.settings.comfyui_port
+    ? `http://127.0.0.1:${state.settings.comfyui_port}`
+    : ''
+);
+
+function fmtTime(value) {
+  if (!value) return '–';
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return String(value);
+  return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtCount(n) {
+  if (n === null || n === undefined) return '–';
+  n = Number(n) || 0;
+  if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+  return String(n);
+}
+
+function humanSize(bytes) {
+  if (!bytes) return '–';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+}
+
+function fmtDate(value) {
+  if (!value) return '–';
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return String(value);
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { cache: 'no-store', ...options });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error((data && data.error) || ('HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/* ---------- data / refresh ---------- */
+
+async function boot() {
+  bindEvents();
+  // Parse hash like #git or #manual, optionally with ?q=searchterm
+  const hash = (location.hash || '').replace(/^#/, '');
+  const [tabPart, queryPart] = hash.split('?');
+  const tab = tabPart === 'manual' ? 'manual' : (tabPart === 'changes' ? 'changes' : 'git');
+  setTab(tab);
+  const params = new URLSearchParams(queryPart || '');
+  const q = params.get('q');
+  if (q) {
+    if (tab === 'git') { state.gitQuery = q; const el = $('#git-search'); if (el) el.value = q; }
+    else { state.manualQuery = q; const el = $('#manual-search'); if (el) el.value = q; }
+  }
+  try {
+    try { state.settings = await api('/api/settings'); if (state.settings) { state.ai = state.settings.ai || null; updateAiStatus(state.ai); } } catch (err) { state.settings = null; }
+    const status = await api('/api/status');
+    if (status.has_data) await loadData(); else { renderAll(); setTab('git'); }
+    updateProgress(status);
+    if (status.running) pollStatus();
+    else if (!status.has_data) startRefresh();
+  } catch (err) {
+    $('#last-checked').textContent = 'Cannot reach the local server.';
+    renderAll();
+    console.error(err);
+  }
+}
+
+async function loadData() {
+  const d = await api('/api/data');
+  if (d && !d.empty) {
+    state.data = d;
+    renderAll();
+  }
+}
+
+async function startRefresh() {
+  const btn = $('#refresh-btn');
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  showServerError('');
+  try {
+    const s = await api('/api/refresh', { method: 'POST' });
+    updateProgress(s);
+    pollStatus();
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = 'Refresh checks';
+    showServerError('Cannot start the check: ' + err.message);
+  }
+}
+
+async function pollStatus() {
+  if (state.polling) return;
+  state.polling = true;
+  clearTimeout(state.pollTimer);
+  try {
+    const s = await api('/api/status');
+    updateProgress(s);
+    if (s.running) {
+      state.polling = false;
+      state.pollTimer = setTimeout(pollStatus, 800);
+      return;
+    }
+    state.polling = false;
+    showServerError(s.error ? 'The last check failed: ' + s.error : '');
+    if (s.has_data) await loadData();
+  } catch (err) {
+    state.polling = false;
+    state.pollTimer = setTimeout(pollStatus, 2000);
+  }
+}
+
+function updateProgress(s) {
+  const wrap = $('#progress-wrap');
+  const bar = $('#progress-bar');
+  const track = $('#progress-track');
+  const label = $('#progress-label');
+  const btn = $('#refresh-btn');
+  if (s && s.running) {
+    wrap.classList.remove('hidden');
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    let text = 'Checking…';
+    let pct = null;
+    if (s.phase === 'git') {
+      text = `Checking git remotes… ${s.done} / ${s.total}`;
+      pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+    } else if (s.phase === 'scan') {
+      text = 'Scanning custom node folders…';
+    } else if (s.phase === 'manual') {
+      text = 'Matching folders to the registry…';
+    } else if (s.phase === 'done') {
+      text = 'Finishing…';
+    } else if (s.phase === 'starting') {
+      text = 'Starting check…';
+    }
+    label.textContent = text;
+    track.classList.toggle('indeterminate', pct === null);
+    bar.style.width = pct === null ? '100%' : pct + '%';
+  } else {
+    wrap.classList.add('hidden');
+    btn.disabled = false;
+    btn.textContent = 'Refresh checks';
+  }
+}
+
+function showServerError(message) {
+  const el = $('#error-banner');
+  if (!el) return;
+  if (message) {
+    el.textContent = message;
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+/* ---------- summary / tabs ---------- */
+
+function renderAll() {
+  const d = state.data;
+  if (d) {
+    $('#last-checked').textContent = `Last check: ${fmtTime(d.generated_at)} · ${d.duration_seconds}s`;
+    $('#export-btn').disabled = false;
+  } else {
+    $('#last-checked').textContent = 'No check data yet';
+    $('#export-btn').disabled = true;
+  }
+  const ageEl = $('#last-age');
+  if (state.data && state.data.generated_at) {
+    const age = Date.now() - new Date(state.data.generated_at).getTime();
+    const sec = Math.floor(age/1000);
+    if (sec < 60) ageEl.textContent = sec + 's ago';
+    else {
+      const min = Math.floor(sec/60);
+      if (min < 60) ageEl.textContent = min + ' min ago';
+      else {
+        const h = Math.floor(min/60);
+        const m = min % 60;
+        ageEl.textContent = h + ' h ' + m + ' min ago';
+      }
+      if (age > 3600000) ageEl.textContent += ' — data may be old';
+    }
+  } else {
+    ageEl.textContent = '';
+  }
+  renderMeta(d);
+  renderCards(d);
+  renderGitChips();
+  renderGit();
+  renderManualChips();
+  renderManual();
+  renderChanges();
+}
+
+function renderMeta(d) {
+  if (!d) {
+    $('#meta-line').textContent = '';
+    $('#tab-count-git').textContent = '–';
+    $('#tab-count-manual').textContent = '–';
+    $('#tab-count-changes').textContent = '–';
+    return;
+  }
+  const t = d.totals;
+  $('#tab-count-git').textContent = t.git;
+  $('#tab-count-manual').textContent = t.manual;
+  const ch = d.changes;
+  let changeCount = 0;
+  if (ch) {
+    changeCount = (ch.new_nodes || []).length + (ch.removed_nodes || []).length +
+      (ch.git_status_changes || []).length + (ch.registry_changes || []).length +
+      (ch.version_state_changes || []).length + (ch.dirty_changes || []).length;
+  }
+  $('#tab-count-changes').textContent = changeCount;
+  $('#meta-line').textContent = `${t.active_nodes} active nodes · ${t.manager_registry} Manager registry · ${t.git} git · ${t.manual} manual`;
+}
+
+function renderCards(d) {
+  const el = $('#cards');
+  let cards;
+  if (d) {
+    const g = d.git;
+    const m = d.manual;
+    const t = d.totals;
+    const gc = g.counts;
+    const mc = m.counts;
+    cards = [
+      {
+        cls: 'amber', label: 'Git updates available', value: gc['update-available'] || 0,
+        sub: `of ${t.git} git nodes`, tab: 'git', filter: 'update-available', help: 'card-git-updates',
+      },
+      {
+        cls: 'green', label: 'Git nodes up to date', value: gc['up-to-date'] || 0,
+        sub: `${gc['local-ahead'] || 0} local ahead · ${gc['error'] || 0} failed · ${g.dirty || 0} with local changes`,
+        tab: 'git', filter: 'up-to-date', help: 'card-git-ok',
+      },
+      {
+        cls: 'blue', label: 'Manual installs with a registry match', value: mc.matched || 0,
+        sub: `of ${t.manual} manual folders${mc.review ? ` · ${mc.review} to review` : ''}`,
+        tab: 'manual', filter: 'matched', help: 'card-manual-match',
+      },
+      {
+        cls: 'grey', label: 'Manual installs with no registry match', value: mc.unmatched || 0,
+        sub: 'Manager cannot update these', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched',
+      },
+    ];
+  } else {
+    cards = [
+      { cls: 'amber', label: 'Git updates available', value: '–', sub: 'No data yet', tab: 'git', filter: 'update-available', help: 'card-git-updates' },
+      { cls: 'green', label: 'Git nodes up to date', value: '–', sub: 'No data yet', tab: 'git', filter: 'up-to-date', help: 'card-git-ok' },
+      { cls: 'blue', label: 'Manual installs with a registry match', value: '–', sub: 'No data yet', tab: 'manual', filter: 'matched', help: 'card-manual-match' },
+      { cls: 'grey', label: 'Manual installs with no registry match', value: '–', sub: 'No data yet', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched' },
+    ];
+  }
+  el.innerHTML = cards.map((c) => `
+    <div class="card ${c.cls}">
+      <button type="button" class="card-main" data-tab="${c.tab}" data-filter="${c.filter}" ${d ? '' : 'disabled'}>
+        <span class="card-label">${esc(c.label)}</span>
+        <span class="card-value">${esc(c.value)}</span>
+        <span class="card-sub">${esc(c.sub)}</span>
+      </button>
+      <button type="button" class="q-btn card-q" data-help="${c.help}" title="What is this card?" aria-label="About this card: ${esc(c.label)}">?</button>
+    </div>`).join('');
+}
+
+function setTab(tab) {
+  if (tab !== 'manual' && tab !== 'changes') tab = 'git';
+  state.tab = tab;
+  $$('.tab').forEach((b) => {
+    const on = b.dataset.tab === state.tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $('#panel-git').classList.toggle('hidden', state.tab !== 'git');
+  $('#panel-manual').classList.toggle('hidden', state.tab !== 'manual');
+  $('#panel-changes').classList.toggle('hidden', state.tab !== 'changes');
+  try {
+    const hash = state.tab === 'manual' ? '#manual' : (state.tab === 'changes' ? '#changes' : '#git');
+    history.replaceState(null, '', hash);
+  } catch (err) { /* ignore */ }
+  if (state.tab === 'changes') renderChanges();
+}
+
+function toggleExpand(key) {
+  if (!key) return;
+  if (state.expanded.has(key)) state.expanded.delete(key);
+  else state.expanded.add(key);
+  if (key.startsWith('git:')) renderGit();
+  else renderManual();
+}
+
+/* ---------- git table ---------- */
+
+function renderGitChips() {
+  const d = state.data;
+  const gc = d ? d.git.counts : {};
+  const total = d ? d.totals.git : 0;
+  const regCount = d ? (d.git.registry_matched || 0) : 0;
+  const chips = GIT_FILTERS.filter(([key]) => {
+    if (key === 'no-remote') return (gc['no-remote'] || 0) > 0;
+    if (key === 'registry') return regCount > 0;
+    return true;
+  });
+  const dirtyCount = d ? (d.git.dirty || 0) : 0;
+  $('#git-chips').innerHTML = chips.map(([key, label]) => {
+    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? dirtyCount : (gc[key] || 0);
+    const active = state.gitFilter === key;
+    return `<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(GIT_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
+  }).join('');
+}
+
+function gitFiltered() {
+  const d = state.data;
+  if (!d) return [];
+  const q = state.gitQuery.trim().toLowerCase();
+  const rank = { 'update-available': 0, 'error': 1, 'local-ahead': 2, 'up-to-date': 3, 'no-remote': 4 };
+  const rows = d.git.items.filter((it) => {
+    if (state.gitFilter === 'registry') {
+      if (!it.registry) return false;
+    } else if (state.gitFilter === 'dirty') {
+      if (!it.dirty) return false;
+    } else if (state.gitFilter !== 'all' && it.status !== state.gitFilter) return false;
+    if (!q) return true;
+    const st = GIT_STATUS[it.status] || {};
+    const reg = it.registry || {};
+    const pack = reg.pack || {};
+    return [
+      it.name, it.remote, it.branch, it.status, st.label || '',
+      pack.id, pack.name, pack.version, (reg.evidence || []).join(' '),
+    ].join(' ').toLowerCase().includes(q);
+  });
+  if (state.gitSort === 'name') {
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+  } else if (state.gitSort === 'recent') {
+    rows.sort((a, b) => String(b.commit_date || '').localeCompare(String(a.commit_date || '')) || a.name.localeCompare(b.name));
+  } else if (state.gitSort === 'size') {
+    rows.sort((a, b) => (b.size_bytes || 0) - (a.size_bytes || 0) || a.name.localeCompare(b.name));
+  } else if (state.gitSort === 'downloads') {
+    rows.sort((a, b) => ((b.registry?.pack?.downloads) || 0) - ((a.registry?.pack?.downloads) || 0) || a.name.localeCompare(b.name));
+  } else if (state.gitSort === 'stars') {
+    rows.sort((a, b) => ((b.registry?.pack?.github_stars) || 0) - ((a.registry?.pack?.github_stars) || 0) || a.name.localeCompare(b.name));
+  } else {
+    rows.sort((a, b) => ((rank[a.status] ?? 9) - (rank[b.status] ?? 9))
+      || ((b.dirty ? 1 : 0) - (a.dirty ? 1 : 0))
+      || a.name.localeCompare(b.name));
+  }
+  return rows;
+}
+
+function gitRow(it) {
+  const st = GIT_STATUS[it.status] || { label: it.status, cls: 'grey' };
+  const key = 'git:' + it.name;
+  const open = state.expanded.has(key);
+  const url = safeUrl(it.remote);
+  const branch = it.detached ? '<span class="muted">detached</span>' : esc(it.branch || '–');
+  const regPack = it.registry?.pack;
+  const row = `
+    <tr class="row ${open ? 'expanded' : ''}" data-expand="${esc(key)}">
+      <td class="mono num">${regPack ? fmtCount(regPack.downloads) : '–'}</td>
+      <td class="mono num">${regPack ? fmtCount(regPack.github_stars) : '–'}</td>
+      <td class="col-node">
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}
+      </td>
+      <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
+      <td>${branch}</td>
+      <td class="nowrap">${esc(fmtDate(it.commit_date))}</td>
+      <td class="nowrap">${esc(fmtDate(it.remote_commit_date))}</td>
+      <td class="col-link">${url ? `<a class="repo-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">Repo ↗</a>` : '–'}</td>
+    </tr>`;
+  return open ? row + `<tr class="detail-row"><td colspan="8">${gitDetail(it)}</td></tr>` : row;
+}
+
+function gitDetail(it) {
+  const url = safeUrl(it.remote);
+  const parts = [];
+  const actions = [];
+  const cmd = `git -C "${it.path}" pull --ff-only`;
+
+  if (url) actions.push(tile({ icon: 'ai', title: 'Ask AI about this update', sub: shortRepo(url), action: 'ai-review:' + it.name }));
+  if (it.status === 'update-available') {
+    if (!it.detached) {
+      actions.push(tile({ icon: 'copy', title: 'Copy or run update', sub: 'Click to copy · hold 1.5s to run', copy: cmd, hold: it.name, tone: 'danger' }));
+    }
+  }
+  const reg = it.registry;
+  if (reg && reg.pack) {
+    actions.push(tile({ icon: 'registry', title: `Pack ${reg.pack.id}`, sub: `Registry latest ${reg.pack.version || 'unknown'} · click to copy id`, copy: reg.pack.id }));
+  }
+  // Safety scan tile
+  actions.push(tile({ icon: 'warn', title: 'Safety scan', sub: 'AI security review', action: 'safety-review:' + it.name }));
+  // Safety tools tile
+  actions.push(tile({ icon: 'shield', title: 'Safety tools', sub: 'run pip-audit and bandit checks', action: 'safety-tools-run:' + it.name }));
+  // Row link tile
+  const rowUrl = location.origin + location.pathname + '#git?q=' + encodeURIComponent(it.name);
+  actions.push(tile({icon:'link', title:'Open this row', sub:'In a new tab', href: rowUrl}));
+  if (actions.length) parts.push(`<div class="actions">${actions.join('')}</div>`);
+
+  if (it.status === 'error') {
+    parts.push(`<div class="callout red"><strong>Remote check failed.</strong> ${esc(it.error || 'Unknown error')}<br>Check the remote URL or your network connection, then refresh.</div>`);
+  }
+  if (it.dirty) {
+    parts.push(hint('warn', 'amber', '<strong>Local changes.</strong> Save or stash uncommitted files before you pull.'));
+  }
+  if (it.note) parts.push(hint('warn', 'grey', esc(it.note)));
+
+  if (reg && reg.pack) {
+    const p = reg.pack;
+    const ev = reg.evidence || [];
+    parts.push(`
+      <div class="detail-block registry-block">
+                 <div class="info-line"><span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span> <code>${esc(p.id)}</code> (${esc(p.name || p.id)}) · registry latest <code>${esc(p.version || 'unknown')}</code></div>
+        ${ev.length ? `<details class="why"><summary>Why it matches the registry (${ev.length})</summary><ul class="evidence-list">${ev.map((e) => `<li>${esc(e)}</li>`).join('')}</ul><p class="detail-note">Information only. The status still comes from git.</p></details>` : ''}
+      </div>`);
+  }
+
+  if (it.status === 'up-to-date') {
+    parts.push(hint('check', 'green', 'Up to date with the remote branch. Nothing to do.'));
+  } else if (it.status === 'local-ahead') {
+    const extra = it.ahead_count ? ` You have ${it.ahead_count} local commit${it.ahead_count === 1 ? '' : 's'} that are not on the remote.` : '';
+    parts.push(hint('check', 'blue', `The remote head is already in your history. No pull needed.${extra}`));
+  } else if (it.status === 'no-remote') {
+    parts.push(hint('warn', 'grey', 'No origin remote. Updates cannot be checked.'));
+  } else if (it.status === 'update-available' && it.detached) {
+    parts.push(hint('warn', 'blue', '<strong>Detached HEAD.</strong> <code>git pull</code> does not update this folder.'));
+  }
+
+  parts.push(`
+    <div class="detail-grid">
+      <div><span class="k">Remote</span>${url ? `<a class="link-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><code>${esc(it.remote)}</code></a>` : `<code>${esc(it.remote || '–')}</code>`}</div>
+      <div><span class="k">Local commit</span><code>${esc(it.local_head || '–')}</code></div>
+      <div><span class="k">Remote commit</span><code>${esc(it.remote_head || '–')}</code></div>
+      <div><span class="k">Branch</span>${esc(it.branch || '(detached HEAD)')}${it.detached && it.default_branch ? ` · remote default: ${esc(it.default_branch.replace(/^refs\/heads\//, ''))}` : ''}</div>
+      <div><span class="k">Last local commit</span>${esc(fmtTime(it.commit_date))}</div>
+      <div><span class="k">Last remote commit</span>${esc(fmtTime(it.remote_commit_date))}</div>
+      <div><span class="k">Folder size</span>${esc(humanSize(it.size_bytes || 0))}</div>
+            <div><span class="k">Path</span><button class="link-btn" type="button" data-action="open-folder:${esc(it.path)}"><code>${esc(it.path)}</code></button></div>
+     </div>`);
+
+  return `<div class="detail-inner">${parts.join('')}</div>`;
+}
+
+function renderGit() {
+  const body = $('#git-body');
+  if (!state.data) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="8">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    $('#git-count').textContent = '';
+    return;
+  }
+  const rows = gitFiltered();
+  $('#git-count').textContent = `Showing ${rows.length} of ${state.data.git.items.length} git nodes.`;
+  if (!rows.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="8">No git nodes match the current filter.</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(gitRow).join('');
+}
+
+/* ---------- manual table ---------- */
+
+function renderManualChips() {
+  const d = state.data;
+  const mc = d ? d.manual.counts : {};
+  const total = d ? d.manual.counts.total : 0;
+  const chips = [['all', 'All', total], ['matched', 'Matched', mc.matched || 0]];
+  if (mc.review) chips.push(['review', 'To review', mc.review]);
+  chips.push(['unmatched', 'No match', mc.unmatched || 0]);
+  $('#manual-chips').innerHTML = chips.map(([key, label, count]) => {
+    const active = state.manualFilter === key;
+    return `<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(MANUAL_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
+  }).join('');
+}
+
+function manualFiltered() {
+  const d = state.data;
+  if (!d) return [];
+  const q = state.manualQuery.trim().toLowerCase();
+  const rows = d.manual.items.filter((it) => {
+    if (state.manualFilter === 'matched' && !it.matched) return false;
+    if (state.manualFilter === 'unmatched' && it.matched) return false;
+    if (state.manualFilter === 'review' && !(it.matched && it.confidence === 'review')) return false;
+    if (!q) return true;
+    const pack = it.pack || {};
+    return [
+      it.name, pack.id, pack.name, pack.version,
+      (it.evidence || []).join(' '),
+      it.local && it.local.project_name,
+    ].join(' ').toLowerCase().includes(q);
+  });
+  const rankMatch = (it) => (it.matched ? (it.confidence === 'high' ? 0 : 1) : 2);
+  const rankVer = (it) => ({
+    older: 0, review: 1, same: 2, newer: 3, 'local-version-unknown': 4, unknown: 5,
+  }[it.version_state] ?? 6);
+  if (state.manualSort === 'name') {
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+  } else if (state.manualSort === 'version-first') {
+    rows.sort((a, b) => (rankVer(a) - rankVer(b)) || a.name.localeCompare(b.name));
+  } else if (state.manualSort === 'size') {
+    rows.sort((a, b) => (b.size_bytes || 0) - (a.size_bytes || 0) || a.name.localeCompare(b.name));
+  } else if (state.manualSort === 'downloads') {
+    rows.sort((a, b) => ((b.pack?.downloads) || 0) - ((a.pack?.downloads) || 0) || a.name.localeCompare(b.name));
+  } else if (state.manualSort === 'stars') {
+    rows.sort((a, b) => ((b.pack?.github_stars) || 0) - ((a.pack?.github_stars) || 0) || a.name.localeCompare(b.name));
+  } else {
+    rows.sort((a, b) => (rankMatch(a) - rankMatch(b)) || (rankVer(a) - rankVer(b)) || a.name.localeCompare(b.name));
+  }
+  return rows;
+}
+
+function manualRow(it) {
+  const key = 'manual:' + it.name;
+  const open = state.expanded.has(key);
+  const pack = it.pack;
+  let badge;
+  if (!it.matched) badge = '<span class="badge grey">No match</span>';
+  else if (it.confidence === 'review') badge = '<span class="badge amber">Possible match</span>';
+  else badge = '<span class="badge green">Registry match</span>';
+
+  const repoUrl = pack ? safeUrl(pack.repository) : '';
+  const evidence = it.evidence && it.evidence.length
+    ? it.evidence[0]
+    : (it.matched ? '' : 'No pack in the registry cache has this name or repository.');
+  const v = VERSION_STATE[it.version_state];
+  const versionBadge = (pack && v) ? `<span class="badge ${v[0]}">${esc(v[1])}</span>` : '<span class="muted">–</span>';
+
+  const row = `
+    <tr class="row ${open ? 'expanded' : ''}" data-expand="${esc(key)}">
+      <td class="mono num">${pack ? fmtCount(pack.downloads) : '–'}</td>
+      <td class="mono num">${pack ? fmtCount(pack.github_stars) : '–'}</td>
+      <td class="col-node">
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>
+      </td>
+      <td>${badge}</td>
+      <td>${pack ? `<div class="pack-name">${esc(pack.name || pack.id)}</div><div class="pack-id mono">${esc(pack.id)}</div>` : '<span class="muted">–</span>'}</td>
+      <td class="mono">${pack ? esc(pack.version || '–') : '–'}</td>
+      <td class="mono">${it.local && it.local.version ? esc(it.local.version) : '–'}</td>
+      <td>${versionBadge}</td>
+      <td class="evidence-cell">${esc(evidence)}</td>
+      <td class="col-link">${repoUrl ? `<a class="repo-link" href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer">Repo ↗</a>` : '–'}</td>
+    </tr>`;
+  return open ? row + `<tr class="detail-row"><td colspan="10">${manualDetail(it)}</td></tr>` : row;
+}
+
+function manualDetail(it) {
+  const pack = it.pack;
+  const local = it.local || {};
+  const mgr = it.manager_label || {};
+  const parts = [];
+  const actions = [];
+  const repoUrl = pack ? safeUrl(pack.repository) : '';
+
+  if (repoUrl) actions.push(tile({ icon: 'ai', title: 'Ask AI about this update', sub: shortRepo(repoUrl), action: 'ai-review:' + it.name }));
+  if (it.matched && pack) {
+    actions.push(tile({ icon: 'registry', title: `Pack ${pack.id}`, sub: `Registry latest ${pack.version || 'unknown'} · click to copy id`, copy: pack.id }));
+    if (it.confidence !== 'review') {
+      actions.push(tile({ icon: 'comfy', title: 'Install in ComfyUI', sub: 'Manager → Custom Nodes → Install', href: comfyUrl() || undefined }));
+    }
+  }
+  // Row link tile
+  const rowUrlM = location.origin + location.pathname + '#manual?q=' + encodeURIComponent(it.name);
+  actions.push(tile({icon:'copy', title:'Open this row', sub:'In a new tab', href: rowUrlM}));
+  if (actions.length) parts.push(`<div class="actions">${actions.join('')}</div>`);
+
+  const v = VERSION_STATE[it.version_state];
+  if (!it.matched) {
+    parts.push(`<div class="callout grey"><strong>No registry pack found.</strong> ComfyUI Manager cannot update this folder. Update it by hand from its source.</div>`);
+  } else if (it.confidence === 'review') {
+    parts.push('<div class="callout amber"><strong>Possible match. Check it first.</strong> Compare the folder’s <code>pyproject.toml</code> project name and repository URL with the registry pack. If they differ, this is not the same node.</div>');
+} else {
+    parts.push('<div class="callout blue"><strong>Manager can update this pack.</strong> Back up the folder, remove it from <code>custom_nodes</code>, then install it in ComfyUI Manager.</div>');
+    if (v) parts.push(hint('warn', v[0], `Your folder version <code>${esc(local.version || 'unknown')}</code>: <strong>${esc(v[1])}</strong>.`));
+  }
+
+  const ev = it.evidence || [];
+  if (ev.length) {
+    parts.push(`<details class="why"><summary>Why it matches (${ev.length})</summary><ul class="evidence-list">${ev.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`);
+  }
+
+  const mgrText = mgr.install_method
+    ? `<code>${esc(mgr.install_method)}</code> / version <code>${esc(mgr.version || 'unknown')}</code>`
+    : 'not in the latest Manager snapshot';
+  parts.push(`
+    <div class="detail-grid">
+      <div><span class="k">Path</span><button class="link-btn" type="button" data-action="open-folder:${esc(it.path)}"><code>${esc(it.path)}</code></button></div>
+      <div><span class="k">Folder size</span>${esc(humanSize(it.size_bytes || 0))}</div>
+      <div><span class="k">Manager state now</span>${mgrText}</div>
+      ${pack ? `<div><span class="k">Registry pack</span><code>${esc(pack.id)}</code> · latest <code>${esc(pack.version || 'unknown')}</code></div>` : ''}
+      ${pack ? `<div><span class="k">Registry repository</span>${repoUrl ? `<a href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer">${esc(pack.repository)}</a>` : esc(pack.repository || '–')}</div>` : ''}
+      ${local.project_name ? `<div><span class="k">pyproject.toml</span>name <code>${esc(local.project_name)}</code>${local.version ? ` · version <code>${esc(local.version)}</code>` : ''}</div>` : ''}
+    </div>`);
+
+  return `<div class="detail-inner">${parts.join('')}</div>`;
+}
+
+function renderManual() {
+  const body = $('#manual-body');
+  const note = $('#registry-note');
+  if (!state.data) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="10">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    $('#manual-count').textContent = '';
+    note.textContent = '';
+    return;
+  }
+  const reg = state.data.manual.registry || {};
+  if (reg.pack_count) {
+    let stale = '';
+    if (reg.cache_mtime) {
+      const ageDays = (Date.now() - new Date(reg.cache_mtime).getTime()) / 86400000;
+      if (ageDays > 7) stale = ` <span class="badge amber">${Math.floor(ageDays)} days old — open ComfyUI Manager to refresh</span>`;
+    }
+    note.innerHTML = `<strong>Registry cache:</strong> ${Number(reg.pack_count).toLocaleString()} packs · cached ${esc(fmtTime(reg.cache_mtime))}${stale} · <span class="muted">Matches use folder name and <code>pyproject.toml</code> only.</span>`;
+  } else {
+    note.innerHTML = '<strong>No registry cache found.</strong> Start ComfyUI Manager once so it downloads the registry list, then refresh this page.';
+  }
+  const rows = manualFiltered();
+  $('#manual-count').textContent = `Showing ${rows.length} of ${state.data.manual.items.length} manual folders.`;
+  if (!rows.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="10">No manual folders match the current filter.</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(manualRow).join('');
+}
+
+function renderChanges() {
+  const body = $('#changes-body');
+  if (!state.data) {
+    body.innerHTML = '<p class="muted">No check data yet.</p>';
+    return;
+  }
+  const ch = state.data.changes;
+  if (!ch) {
+    body.innerHTML = '<p class="muted">No previous check to compare with. Run another refresh to see changes.</p>';
+    return;
+  }
+  const prevAt = ch.previous_generated_at ? fmtTime(ch.previous_generated_at) : 'previous check';
+  const parts = [];
+  parts.push(`<p class="changes-note">Comparing with check from ${esc(prevAt)}.</p>`);
+
+  function section(title, items, renderFn) {
+    if (!items || !items.length) return '';
+    return `<div class="changes-section"><h3>${esc(title)} <span class="chip-count">${items.length}</span></h3><ul class="changes-list">${items.map(renderFn).join('')}</ul></div>`;
+  }
+
+  parts.push(section('New nodes', ch.new_nodes, (n) => `<li class="change-new">+ ${esc(n)}</li>`));
+  parts.push(section('Removed nodes', ch.removed_nodes, (n) => `<li class="change-removed">− ${esc(n)}</li>`));
+  parts.push(section('Git status changes', ch.git_status_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
+  parts.push(section('Registry match changes', ch.registry_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
+  parts.push(section('Version state changes', ch.version_state_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
+  parts.push(section('Dirty state changes', ch.dirty_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${c.old ? 'dirty' : 'clean'} → ${c.new ? 'dirty' : 'clean'}</li>`));
+
+  const hasAny = ch.new_nodes.length || ch.removed_nodes.length || ch.git_status_changes.length ||
+    ch.registry_changes.length || ch.version_state_changes.length || ch.dirty_changes.length;
+  if (!hasAny) {
+    parts.push('<p class="muted">No changes since the last check.</p>');
+  }
+  body.innerHTML = parts.join('');
+}
+
+
+/* ---------- actions ---------- */
+
+async function openFolder(path) {
+  try {
+    await api('/api/open-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    });
+  } catch (err) {
+    alert('Could not open folder: ' + (err.message || err));
+  }
+}
+
+async function runSafetyReview(name, btn) {
+  if (!btn) return;
+  if (btn.dataset.running === '1' || btn.dataset.running === 'cancelling') {
+    if (btn.dataset.running === '1') {
+      const job = btn.dataset.job;
+      if (job) {
+        try { await fetch('/api/safety/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job }) }); } catch (e) {}
+      }
+      btn.dataset.running = 'cancelling';
+      btn.disabled = true;
+      btn.textContent = 'Stopping…';
+    }
+    return;
+  }
+  btn.dataset.running = '1';
+  btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+  btn.classList.add('safety-running');
+  btn.textContent = 'Stop';
+  const container = btn.closest('.detail-inner');
+  let progressWrap = null;
+  if (container) {
+    const old = container.querySelector('.safety-result');
+    if (old) old.remove();
+    progressWrap = document.createElement('div');
+    progressWrap.className = 'detail-block safety-result';
+    progressWrap.innerHTML = `<strong>Safety scan running…</strong><br><progress value="0" max="100" style="width:100%"></progress>`;
+    container.appendChild(progressWrap);
+  }
+  try {
+    const startRes = await fetch('/api/safety/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    const startData = await startRes.json();
+    if (!startRes.ok) throw new Error(startData.error || startRes.statusText);
+        const job = startData.job;
+    btn.dataset.job = job;
+    let polls = 0;
+    let finished = false;
+    while (polls < 600) {
+      polls++;
+      await new Promise((r) => setTimeout(r, 500));
+      const stRes = await fetch('/api/safety/status?job=' + encodeURIComponent(job));
+      const st = await stRes.json();
+      if (!stRes.ok) throw new Error(st.error || stRes.statusText);
+      if (progressWrap) {
+        const bar = progressWrap.querySelector('progress');
+        if (bar) bar.value = st.progress || 0;
+      }
+      if (st.status === 'done') {
+        const r = st.result || {};
+        const status = r.status === 'ok' ? 'OK' : (r.status === 'incomplete' ? 'INCOMPLETE' : 'WARNING');
+        finished = true;
+        btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+        btn.classList.add(status === 'OK' ? 'safety-ok' : 'safety-warn');
+        btn.textContent = status;
+        if (progressWrap) {
+          let html = `<strong>Safety scan: ${esc(status)}</strong><br>`;
+          const facts = st.facts || [];
+          if (facts.length) {
+            html += '<div class="safety-facts"><strong>System facts (from the scan)</strong><ul>'
+              + facts.map((f) => '<li>' + esc(f) + '</li>').join('')
+              + '</ul></div>';
+          }
+          html += '<em>Note: this scan is basic. It is not proof that the node is safe.</em><br>';
+          html += renderMarkdown(st.review || 'No AI feedback.');
+          progressWrap.innerHTML = html;
+        }
+        break;
+      }
+      if (st.status === 'cancelled') {
+        finished = true;
+        btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+        btn.classList.add('safety-stopped');
+        btn.textContent = 'Security Scan Stopped';
+        if (progressWrap) progressWrap.innerHTML = '<strong>Safety scan cancelled.</strong>';
+        break;
+      }
+      if (st.status === 'error') {
+        throw new Error(st.error || 'Safety scan failed.');
+      }
+    }
+    if (!finished) throw new Error('Timed out waiting for safety scan result.');
+  } catch (err) {
+    btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+    btn.classList.add('safety-error');
+    btn.textContent = 'Error';
+    btn.title = err.message || String(err);
+    if (progressWrap) progressWrap.innerHTML = `<strong>Error:</strong> ${esc(err.message || String(err))}`;
+  } finally {
+    btn.classList.remove('safety-running');
+    btn.dataset.running = '0';
+    btn.disabled = false;
+  }
+}
+
+async function runSafetyTools(name, btn) {
+  if (btn && (btn.dataset.running === '1' || btn.dataset.running === 'cancelling')) {
+    if (btn.dataset.running === '1') {
+      const job = btn.dataset.job;
+      if (job) {
+        try { await fetch('/api/safety/tools/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job }) }); } catch (e) {}
+      }
+      btn.dataset.running = 'cancelling';
+      btn.disabled = true;
+      btn.textContent = 'Stopping…';
+    }
+    return;
+  }
+  const ok = window.confirm(
+    'Run safety tools on "' + name + '"?\n\n' +
+    'This runs two tools on the node folder: pip-audit and bandit.\n' +
+    'pip-audit checks packages for known issues. Bandit checks Python code for common security problems.\n' +
+    'It may take a while. Both tools must be installed in the same Python as the dashboard.\n' +
+    'No files will be changed.\n\n' +
+    'Continue?'
+  );
+  if (!ok) return;
+  if (!btn) return;
+  btn.dataset.running = '1';
+  btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+  btn.classList.add('safety-running');
+  btn.textContent = 'Stop';
+  const container = btn.closest('.detail-inner');
+  let progressWrap = null;
+  if (container) {
+    const old = container.querySelector('.safety-tools-result');
+    if (old) old.remove();
+    progressWrap = document.createElement('div');
+    progressWrap.className = 'detail-block safety-result safety-tools-result';
+    progressWrap.innerHTML = `<strong>Safety tools running…</strong><br><progress value="0" max="100" style="width:100%"></progress>`;
+    container.appendChild(progressWrap);
+  }
+  try {
+    const startRes = await fetch('/api/safety/tools/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    const startData = await startRes.json();
+    if (!startRes.ok) throw new Error(startData.error || startRes.statusText);
+    const job = startData.job;
+    btn.dataset.job = job;
+    let polls = 0;
+    let finished = false;
+    while (polls < 600) {
+      polls++;
+      await new Promise((r) => setTimeout(r, 500));
+      const stRes = await fetch('/api/safety/tools/status?job=' + encodeURIComponent(job));
+      const st = await stRes.json();
+      if (!stRes.ok) throw new Error(st.error || stRes.statusText);
+      if (progressWrap) {
+        const bar = progressWrap.querySelector('progress');
+        if (bar) bar.value = st.progress || 0;
+      }
+      if (st.status === 'cancelled') {
+        finished = true;
+        btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+        btn.classList.add('safety-stopped');
+        btn.textContent = 'Stopped';
+        if (progressWrap) progressWrap.innerHTML = '<strong>Safety tools cancelled.</strong>';
+        break;
+      }
+      if (st.status === 'done') {
+        finished = true;
+        btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+        btn.textContent = 'Done';
+        if (progressWrap) {
+          progressWrap.innerHTML = `<strong>Safety tools output</strong><br><pre style="white-space:pre-wrap;max-height:300px;overflow:auto">${esc(st.output || '')}</pre>`;
+        }
+        break;
+      }
+      if (st.status === 'error') {
+        throw new Error(st.error || 'Safety tools failed.');
+      }
+    }
+    if (!finished) throw new Error('Timed out waiting for safety tools result.');
+  } catch (err) {
+    btn.classList.remove('safety-ok', 'safety-warn', 'safety-running', 'safety-stopped');
+    btn.classList.add('safety-error');
+    btn.textContent = 'Error';
+    alert('Safety tools failed: ' + (err.message || err));
+    if (progressWrap) progressWrap.innerHTML = `<strong>Error:</strong> ${esc(err.message || String(err))}`;
+  } finally {
+    if (btn.dataset.running === '1' && btn.dataset.job) {
+      // cancel if still running? no
+    }
+    btn.dataset.running = '0';
+    btn.disabled = false;
+  }
+}
+
+// cancel handler when button clicked while running
+
+
+async function updateNode(name) {
+  const ok = window.confirm(
+    'Update "' + name + '" now?\n\n' +
+    'This runs "git pull --ff-only" in a new terminal window.\n' +
+    'Make sure you have no uncommitted changes first.\n\n' +
+    'Continue?'
+  );
+  if (!ok) return;
+  try {
+    await api('/api/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+  } catch (err) {
+    alert('Could not start update: ' + (err.message || err));
+  }
+}
+
+async function copyText(text, btn) {
+  if (!text) return;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch (err) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+  }
+  const oldHtml = btn.innerHTML;
+  btn.innerHTML = ok ? '<span class="act-text"><span class="act-title">Copied</span></span>' : '<span class="act-text"><span class="act-title">Copy failed</span></span>';
+  btn.classList.add('copied');
+  setTimeout(() => {
+    btn.innerHTML = oldHtml;
+    btn.classList.remove('copied');
+  }, 1000);
+}
+
+function exportJson() {
+  if (!state.data) return;
+  const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `comfyui-node-check-${(state.data.generated_at || '').slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ---------- settings window ---------- */
+
+function settingsHint(el, text, tone) {
+  el.textContent = text;
+  el.className = 'field-hint' + (tone ? ' ' + tone : '');
+}
+
+function showSettingsMsg(text, tone) {
+  const el = $('#settings-msg');
+  el.textContent = text;
+  el.className = 'settings-msg ' + (tone || 'ok');
+}
+
+function hideSettingsMsg() {
+  const el = $('#settings-msg');
+  el.className = 'settings-msg hidden';
+}
+
+const COMFY_PORT_HINT = 'Used by the “Install in ComfyUI” tile. Standard port: 8188.';
+
+function updateAiStatus(ai) {
+  const btn = $('#ai-status-btn');
+  const fab = $('#chat-fab');
+  if (btn) {
+    btn.classList.remove('ai-ok', 'ai-off', 'ai-warn', 'ai-err');
+  }
+  if (fab) {
+    fab.classList.remove('ai-ok', 'ai-off', 'ai-warn', 'ai-err');
+  }
+  let cls = 'ai-off';
+  let text = 'AI: Off';
+  if (ai && ai.enabled) {
+    if (ai.base_url && ai.model) {
+      cls = 'ai-ok';
+      text = 'AI: Ready';
+    } else {
+      cls = 'ai-warn';
+      text = 'AI: Not set';
+    }
+  }
+  if (btn) {
+    btn.classList.add(cls);
+    btn.textContent = text;
+  }
+  if (fab) {
+    fab.classList.add(cls);
+  }
+}
+
+function setModelOptions(models, selected) {
+  const sel = $('#set-ai-model');
+  if (!sel) return;
+  const list = Array.isArray(models) ? models : [];
+  sel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  if (selected && !list.includes(selected)) {
+    const opt = document.createElement('option');
+    opt.value = selected;
+    opt.textContent = selected;
+    sel.appendChild(opt);
+  }
+  if (selected) sel.value = selected;
+  else if (list.length) sel.value = list[0];
+}
+
+async function loadAiModels() {
+  const enabled = $('#set-ai-enabled') ? $('#set-ai-enabled').checked : false;
+  const base = $('#set-ai-base') ? $('#set-ai-base').value.trim() : '';
+  if (!enabled || !base) return;
+  try {
+    const payload = { enabled, base_url: base, api_key: $('#set-ai-key').value };
+    const m = await api('/api/ai/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (m.ok && Array.isArray(m.models) && m.models.length) {
+      const current = $('#set-ai-model').value;
+      setModelOptions(m.models, m.models.includes(current) ? current : m.models[0]);
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function populateAiPresets(mode, selectedId) {
+  const sel = $('#set-ai-preset');
+  if (!sel) return;
+  const list = aiPresetList(mode);
+  sel.innerHTML = list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  let id = selectedId;
+  if (!id) {
+    // Try to match current base URL to a preset.
+    const base = ($('#set-ai-base').value || '').trim();
+    const match = list.find((p) => p.url && p.url === base);
+    id = match ? match.id : 'custom';
+  }
+  if (!list.some((p) => p.id === id)) id = 'custom';
+  sel.value = id;
+}
+
+function fillSettings(s, candidates) {
+  if (!s) return;
+  $('#set-data-dir').value = s.data_dir || '';
+  const pyEl = $('#set-python');
+  if (pyEl) pyEl.textContent = s.python || '';
+  $('#set-comfy-port').value = s.comfyui_port || '';
+  $('#set-port').value = s.port || '';
+  const info = s.info || {};
+  const notes = [];
+  let tone = '';
+  if (info.ok) {
+    notes.push(`Found ${info.custom_nodes} node folders.`);
+    notes.push(info.has_registry_cache ? 'Manager registry cache found.' : 'No Manager registry cache in this folder.');
+    tone = info.has_registry_cache ? 'ok' : 'warn';
+  } else if (s.data_dir) {
+    notes.push('custom_nodes was not found in this folder.');
+    tone = 'warn';
+  } else {
+    notes.push('The folder that contains custom_nodes.');
+  }
+  if (s.env_override) {
+    notes.push('COMFYUI_DATA_DIR is set and overrides this value.');
+    tone = 'warn';
+  }
+  if (candidates && candidates.length > 1) {
+    notes.push('Also found: ' + candidates.slice(1).map((c) => c.path).join(' · ') + '. Edit the field to use one.');
+  }
+  settingsHint($('#set-data-dir-hint'), notes.join(' '), tone);
+  settingsHint($('#set-comfy-port-hint'), COMFY_PORT_HINT, '');
+  const ai = s.ai || {};
+  $('#set-ai-enabled').checked = !!ai.enabled;
+  const box = $('#ai-options');
+  if (box) box.classList.toggle('hidden', !ai.enabled);
+  const mode = ai.endpoint_type || (String(ai.base_url || '').match(/127\.0\.0\.1|localhost/i) ? 'local' : 'online');
+  $('#set-ai-mode').value = mode;
+  $('#set-ai-base').value = ai.base_url || '';
+  setModelOptions(ai.model ? [ai.model] : [], ai.model || '');
+  populateAiPresets(mode, ai.preset);
+  $('#set-ai-key').value = '';
+  $('#set-ai-key').placeholder = ai.has_key ? 'Key saved (enter new to replace)' : 'No key saved';
+  $('#set-ai-temp').value = ai.temperature ?? 0.2;
+  $('#set-ai-tokens').value = ai.max_tokens ?? 4096;
+  $('#set-ai-clear').checked = false;
+  $$('#ai-mode-toggle .toggle-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  const ct = $('#clear-key-toggle');
+  if (ct) {
+    ct.querySelectorAll('.yn-btn').forEach((b) => b.classList.toggle('active', b.dataset.val === 'no'));
+  }
+  state.ai = ai;
+  updateAiStatus(ai);
+  loadAiModels();
+}
+
+async function openSettings() {
+  hideSettingsMsg();
+  $('#detect-status').textContent = '';
+  $('#settings-modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  try {
+    state.settings = await api('/api/settings');
+    fillSettings(state.settings);
+  } catch (err) {
+    showSettingsMsg('Cannot load settings: ' + err.message, 'err');
+  }
+  $('#settings-detect').focus();
+}
+
+function closeSettings() {
+  const modal = $('#settings-modal');
+  if (modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  document.body.style.overflow = '';
+  $('#settings-btn').focus();
+}
+
+async function detectSettings() {
+  const btn = $('#settings-detect');
+  const status = $('#detect-status');
+  hideSettingsMsg();
+  btn.disabled = true;
+  btn.textContent = 'Searching…';
+  status.textContent = '';
+  try {
+    const d = await api('/api/settings/detect');
+    const s = d.settings || {};
+    const notes = [];
+    const best = (d.candidates || [])[0];
+    if (best) {
+      s.data_dir = best.path;
+      s.info = best;
+      notes.push(`Folder found (${best.custom_nodes} node folders).`);
+    } else {
+      s.info = { ok: false };
+      notes.push('No ComfyUI folder found. Enter the path by hand.');
+    }
+    if (d.comfyui_port) {
+      s.comfyui_port = d.comfyui_port;
+      notes.push(`ComfyUI answered on port ${d.comfyui_port}.`);
+    } else {
+      notes.push('No running ComfyUI answered. Check the port by hand.');
+    }
+    fillSettings(s, d.candidates || []);
+    status.textContent = notes.join(' ');
+  } catch (err) {
+    showSettingsMsg('Auto-detect failed: ' + err.message, 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Auto-detect';
+  }
+}
+
+async function validateSettings() {
+  const btn = $('#set-validate');
+  const hint = $('#set-data-dir-hint');
+  const v = $('#set-data-dir').value.trim();
+  if (!v) {
+    settingsHint(hint, 'Enter the ComfyUI folder first.', 'warn');
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    const info = await api('/api/settings/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_dir: v }),
+    });
+    if (info.ok) {
+      settingsHint(hint,
+        `Found ${info.custom_nodes} node folders. ${info.has_registry_cache ? 'Manager registry cache found.' : 'No Manager registry cache in this folder.'}`,
+        info.has_registry_cache ? 'ok' : 'warn');
+    } else {
+      settingsHint(hint, 'custom_nodes was not found in this folder.', 'err');
+    }
+  } catch (err) {
+    settingsHint(hint, err.message, 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Validate this folder';
+  }
+}
+
+async function validatePort() {
+  const btn = $('#set-validate-port');
+  const hint = $('#set-comfy-port-hint');
+  const v = parseInt($('#set-comfy-port').value, 10);
+  if (!v || v < 1 || v > 65535) {
+    settingsHint(hint, 'Enter a valid port first.', 'warn');
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    const info = await api('/api/settings/validate-port', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ port: v }),
+    });
+    settingsHint(hint,
+      info.alive ? `ComfyUI is alive on port ${info.port}.` : `No response from ComfyUI on port ${info.port}.`,
+      info.alive ? 'ok' : 'err');
+  } catch (err) {
+    settingsHint(hint, err.message, 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Validate port';
+  }
+}
+
+function collectSettings() {
+  return {
+    data_dir: $('#set-data-dir').value.trim(),
+    port: Number($('#set-port').value),
+    comfyui_port: Number($('#set-comfy-port').value),
+    ai: {
+      enabled: $('#set-ai-enabled').checked,
+      endpoint_type: $('#set-ai-mode').value,
+      preset: $('#set-ai-preset').value,
+      base_url: $('#set-ai-base').value.trim(),
+      model: $('#set-ai-model').value.trim(),
+      api_key: $('#set-ai-key').value,
+      clear_key: $('#set-ai-clear').checked,
+      temperature: Number($('#set-ai-temp').value),
+      max_tokens: Number($('#set-ai-tokens').value),
+    },
+  };
+}
+
+async function testAi() {
+  const btn = $('#set-ai-test');
+  const status = $('#ai-test-status');
+  btn.disabled = true;
+  status.textContent = 'Testing…';
+  status.classList.remove('ok', 'err');
+  try {
+    // Save first so backend uses latest values.
+    await api('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(collectSettings()),
+    });
+    // Load model list before testing, so an empty model does not block the test.
+    try {
+      const m = await api('/api/ai/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (m.ok && Array.isArray(m.models)) {
+        const current = $('#set-ai-model').value;
+        setModelOptions(m.models, (m.models.includes(current) ? current : (m.models.length ? m.models[0] : current)));
+        if (m.models.length && ( !current || !m.models.includes(current) )) {
+          // Persist the chosen default model.
+          await api('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(collectSettings()),
+          });
+        }
+      }
+    } catch (e) { /* ignore */ }
+    const r = await api('/api/ai/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    status.textContent = r.ok ? 'Connected: ' + (r.reply || 'ok') : ('Failed: ' + (r.error || ''));
+    status.classList.toggle('ok', !!r.ok);
+    status.classList.toggle('err', !r.ok);
+  } catch (err) {
+    status.textContent = 'Failed: ' + err.message;
+    status.classList.remove('ok');
+    status.classList.add('err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveSettings(e) {
+  e.preventDefault();
+  const btn = $('#settings-save');
+  hideSettingsMsg();
+  btn.disabled = true;
+  try {
+    const r = await api('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data_dir: $('#set-data-dir').value.trim(),
+        port: Number($('#set-port').value),
+        comfyui_port: Number($('#set-comfy-port').value),
+        ai: {
+          enabled: $('#set-ai-enabled').checked,
+          endpoint_type: $('#set-ai-mode').value,
+          preset: $('#set-ai-preset').value,
+          base_url: $('#set-ai-base').value.trim(),
+          model: $('#set-ai-model').value.trim(),
+          api_key: $('#set-ai-key').value,
+          clear_key: $('#set-ai-clear').checked,
+          temperature: Number($('#set-ai-temp').value),
+          max_tokens: Number($('#set-ai-tokens').value),
+        },
+      }),
+    });
+    state.settings = r.settings;
+    fillSettings(r.settings, []);
+    renderAll();
+    if (r.data_changed) {
+      closeSettings();
+      showServerError('');
+      startRefresh();
+      return;
+    }
+    showSettingsMsg(r.restart_required
+      ? 'Saved. Restart the server to use the new dashboard port.'
+      : 'Saved.', 'ok');
+  } catch (err) {
+    showSettingsMsg(err.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------- help window ---------- */
+
+function openHelp() {
+  $('#help-modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  $('#help-close').focus();
+}
+
+function closeHelp() {
+  const modal = $('#help-modal');
+  if (modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  document.body.style.overflow = '';
+  $('#help-btn').focus();
+}
+
+function openInfo(key, trigger) {
+  const t = INFO[key];
+  if (!t) return;
+  state.infoTrigger = trigger || null;
+  $('#info-title').textContent = t.title;
+  $('#info-sub').textContent = t.sub || '';
+  $('#info-body').innerHTML = t.body;
+  $('#info-modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  $('#info-close').focus();
+}
+
+function closeInfo() {
+  const modal = $('#info-modal');
+  if (modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  document.body.style.overflow = '';
+  const trigger = state.infoTrigger;
+  state.infoTrigger = null;
+  if (trigger && document.contains(trigger)) trigger.focus();
+}
+
+/* ---------- AI chat ---------- */
+
+function openChat(nodeName) {
+  if (nodeName) state.chatNode = nodeName;
+  $('#chat-panel').classList.remove('hidden');
+  const fab = $('#chat-fab');
+  if (fab) fab.classList.add('hidden');
+  renderChat();
+  $('#chat-input').focus();
+}
+
+function closeChat() {
+  $('#chat-panel').classList.add('hidden');
+  const fab = $('#chat-fab');
+  if (fab) fab.classList.remove('hidden');
+}
+
+function renderMarkdown(text) {
+  function inline(s) {
+    return s
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>');
+  }
+  const lines = esc(text).split(/\n/);
+  const out = [];
+  let inList = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      if (inList) { out.push('</ul>'); inList = false; }
+      const m = trimmed.match(/^(#{1,3})\s+(.*)$/);
+      const tag = m[1].length === 1 ? 'h3' : m[1].length === 2 ? 'h4' : 'h5';
+      out.push(`<${tag}>${inline(m[2])}</${tag}>`);
+    } else if (/^[-*]\s+/.test(trimmed)) {
+      if (!inList) { out.push('<ul>'); inList = true; }
+      out.push(`<li>${inline(trimmed.replace(/^[-*]\s+/, ''))}</li>`);
+    } else if (trimmed === '') {
+      if (inList) { out.push('</ul>'); inList = false; }
+      out.push('<br>');
+    } else {
+      if (inList) { out.push('</ul>'); inList = false; }
+      out.push(`<p>${inline(trimmed)}</p>`);
+    }
+  }
+  if (inList) out.push('</ul>');
+  return out.join('');
+}
+
+function renderChat() {
+  const box = $('#chat-messages');
+  box.innerHTML = state.chatMessages.map((m) => {
+    const content = m.html ? m.content : renderMarkdown(m.content);
+    return `<div class="chat-msg ${m.role}">${content}</div>`;
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+function htmlToText(html) {
+  const el = document.createElement('div');
+  el.innerHTML = html;
+  return (el.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+async function sendChat(e) {
+  if (e) e.preventDefault();
+  const input = $('#chat-input');
+  const text = input.value.trim();
+  if (!text) return;
+  state.chatMessages.push({ role: 'user', content: text });
+  input.value = '';
+  renderChat();
+  const typing = { role: 'assistant', content: '…' };
+  state.chatMessages.push(typing);
+  renderChat();
+  try {
+    const history = state.chatMessages.slice(0, -1).slice(-20).map((m) => ({
+      role: m.role,
+      content: (m.html ? htmlToText(m.content) : m.content).slice(0, 8000),
+    }));
+    const r = await api('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: history, node: state.chatNode }),
+    });
+    typing.content = r.reply || '(no reply)';
+  } catch (err) {
+    typing.content = 'Error: ' + err.message;
+  }
+  renderChat();
+}
+
+async function reviewNode(name) {
+  openChat(name);
+  const reviewBox = $('#chat-review');
+  if (reviewBox) reviewBox.classList.add('hidden');
+  state.chatMessages.push({ role: 'user', content: `Review update for ${name}` });
+  const typing = { role: 'assistant', content: `Your AI model is reviewing your ComfyUI installation and custom node ${name}: local version vs remote version…`, html: false };
+  state.chatMessages.push(typing);
+  renderChat();
+  try {
+    const r = await api('/api/ai/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const ok = !!(r && (r.review || r.raw));
+    const parsedOk = r && r.parsed_ok !== false;
+    const statusText = !ok ? 'Review failed.' : (parsedOk ? 'Review complete: AI processed successfully.' : 'Review complete, but the AI reply was not valid JSON.');
+    const statusHtml = `<div class="review-status ${ok && parsedOk ? 'ok' : 'fail'}">${statusText}</div>`;
+    const review = r.review;
+    let body = statusHtml;
+    const facts = (r && Array.isArray(r.facts)) ? r.facts : [];
+    if (facts.length) {
+      body += '<div class="safety-facts"><strong>System facts (from git)</strong><ul>'
+        + facts.map((f) => '<li>' + esc(f) + '</li>').join('')
+        + '</ul></div>';
+    }
+    if (review && typeof review === 'object') {
+      const labels = {
+        summary: 'Summary',
+        changes: 'Changes',
+        risk: 'Risk',
+        risk_reason: 'Why this risk',
+        recommendation: 'Recommendation',
+        reason: 'Reason',
+        conflicts: 'Conflicts',
+        local_changes: 'Local changes',
+        overwritten_files: 'Files that may be overwritten',
+        evidence: 'Evidence',
+        limits: 'Limits: what the AI could not see',
+        notes: 'Notes',
+      };
+      const fields = ['summary', 'changes', 'risk', 'risk_reason', 'recommendation', 'reason', 'conflicts', 'local_changes', 'overwritten_files', 'evidence', 'limits', 'notes'];
+      body += fields.map((f) => {
+        const v = review[f];
+        if (v === undefined || v === null || v === '') return '';
+        const label = labels[f] || f;
+        if (Array.isArray(v)) {
+          if (v.length === 0) {
+            if (f === 'overwritten_files') return `<div class="review-field"><strong>${esc(label)}</strong>No files will be overwritten</div>`;
+            return '';
+          }
+          return `<div class="review-field"><strong>${esc(label)}</strong><ul>${v.map((x) => `<li>${esc(String(x))}</li>`).join('')}</ul></div>`;
+        }
+        if (f === 'recommendation') {
+          const extra = review.recommendation_text && review.recommendation_text !== v ? ' — ' + esc(String(review.recommendation_text)) : '';
+          return `<div class="review-field"><strong>${esc(label)}</strong><code>${esc(String(v))}</code>${extra}</div>`;
+        }
+        return `<div class="review-field"><strong>${esc(label)}</strong>${esc(String(v))}</div>`;
+      }).join('');
+      const checks = Array.isArray(review.validation_notes) ? review.validation_notes : [];
+      if (checks.length) {
+        body += `<div class="review-field"><strong>System checks</strong><ul>${checks.map((x) => `<li>${esc(String(x))}</li>`).join('')}</ul></div>`;
+      }
+    }
+    if (r && r.parsed_ok === false && r.raw) {
+      body += `<details class="review-prompt" open><summary>Raw AI reply</summary><div class="review-field"><pre>${esc(r.raw)}</pre></div></details>`;
+    }
+    const sent = (r.model_input && Array.isArray(r.model_input.messages)) ? r.model_input.messages : [];
+    if (sent.length) {
+      body += `<details class="review-prompt"><summary>Message sent to the AI model</summary>`
+        + sent.map((m) => `<div class="review-field"><strong>${esc(m.role || 'message')}</strong><pre>${esc(m.content || '')}</pre></div>`).join('')
+        + `</details>`;
+    }
+    typing.html = true;
+    typing.content = body;
+    renderChat();
+  } catch (err) {
+    typing.html = true;
+    typing.content = `<div class="review-status fail">Review failed.</div><div class="review-field">Error: ${esc(err.message)}</div>`;
+    renderChat();
+  }
+}
+
+function bindEvents() {
+  $('#help-btn').addEventListener('click', openHelp);
+  $('#settings-btn').addEventListener('click', openSettings);
+  $('#ai-status-btn').addEventListener('click', openSettings);
+  const fab = $('#chat-fab');
+  if (fab) fab.addEventListener('click', () => openChat());
+  const enableCb = $('#set-ai-enabled');
+  function syncAiOptions() {
+    const box = $('#ai-options');
+    if (!box) return;
+    box.classList.toggle('hidden', !(enableCb && enableCb.checked));
+  }
+  if (enableCb) {
+    enableCb.addEventListener('change', () => { syncAiOptions(); loadAiModels(); });
+  }
+  syncAiOptions();
+  const modeSel = $('#set-ai-mode');
+  $$('#ai-mode-toggle .toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.mode;
+      if (modeSel) { modeSel.value = m; modeSel.dispatchEvent(new Event('change')); }
+      $$('#ai-mode-toggle .toggle-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+  if (modeSel) modeSel.addEventListener('change', () => {
+    $$('#ai-mode-toggle .toggle-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === modeSel.value));
+    populateAiPresets(modeSel.value, null);
+    const p = aiPresetById(modeSel.value, $('#set-ai-preset').value);
+    if (p && p.url) {
+      $('#set-ai-base').value = p.url;
+      setModelOptions([p.model], p.model);
+    }
+    loadAiModels();
+  });
+  const presetSel = $('#set-ai-preset');
+  if (presetSel) presetSel.addEventListener('change', () => {
+    const p = aiPresetById($('#set-ai-mode').value, presetSel.value);
+    if (p && p.id !== 'custom' && p.url) {
+      $('#set-ai-base').value = p.url;
+      setModelOptions([p.model], p.model);
+    }
+    loadAiModels();
+  });
+  const clearToggle = $('#clear-key-toggle');
+  if (clearToggle) {
+    clearToggle.querySelectorAll('.yn-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const yes = btn.dataset.val === 'yes';
+        const cb = $('#set-ai-clear');
+        if (cb) cb.checked = yes;
+        clearToggle.querySelectorAll('.yn-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+      });
+    });
+  }
+  const baseInput = $('#set-ai-base');
+  if (baseInput) baseInput.addEventListener('blur', loadAiModels);
+  const restoreBtn = $('#set-ai-restore');
+  if (restoreBtn) restoreBtn.addEventListener('click', () => {
+    const p = aiPresetById($('#set-ai-mode').value, $('#set-ai-preset').value);
+    if (p && p.url) {
+      $('#set-ai-base').value = p.url;
+      setModelOptions([p.model], p.model);
+      loadAiModels();
+    }
+  });
+  $('#chat-close').addEventListener('click', closeChat);
+  $('#chat-form').addEventListener('submit', sendChat);
+  $('#settings-close').addEventListener('click', closeSettings);
+  $('#settings-cancel').addEventListener('click', closeSettings);
+  $('#settings-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeSettings();
+  });
+  $('#settings-detect').addEventListener('click', detectSettings);
+  $('#set-validate').addEventListener('click', validateSettings);
+  $('#set-validate-port').addEventListener('click', validatePort);
+  $('#set-ai-test').addEventListener('click', testAi);
+  $('#settings-form').addEventListener('submit', saveSettings);
+  $('#help-close').addEventListener('click', closeHelp);
+  $('#help-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeHelp();
+  });
+  $('#info-close').addEventListener('click', closeInfo);
+  $('#info-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeInfo();
+  });
+  document.addEventListener('click', (e) => {
+    const q = e.target.closest('.q-btn');
+    if (q) openInfo(q.dataset.help, q);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#info-modal').classList.contains('hidden')) closeInfo();
+    else if (!$('#settings-modal').classList.contains('hidden')) closeSettings();
+    else if (!$('#chat-panel').classList.contains('hidden')) closeChat();
+    else closeHelp();
+  });
+  $('#refresh-btn').addEventListener('click', async () => { state.prev = state.data ? JSON.parse(JSON.stringify(state.data)) : null; startRefresh(); });
+  $('#export-btn').addEventListener('click', exportJson);
+  $$('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+  $('#cards').addEventListener('click', (e) => {
+    if (e.target.closest('.q-btn')) return;
+    const main = e.target.closest('.card-main');
+    if (!main || main.disabled) return;
+    const tab = main.dataset.tab;
+    const filter = main.dataset.filter;
+    if (tab === 'git') {
+      state.gitFilter = filter;
+      state.gitQuery = '';
+      $('#git-search').value = '';
+      renderGitChips();
+      renderGit();
+    } else {
+      state.manualFilter = filter;
+      state.manualQuery = '';
+      $('#manual-search').value = '';
+      renderManualChips();
+      renderManual();
+    }
+    setTab(tab);
+  });
+
+  $('#git-search').addEventListener('input', (e) => { state.gitQuery = e.target.value; renderGit(); });
+  $('#git-sort').addEventListener('change', (e) => { state.gitSort = e.target.value; renderGit(); });
+  $('#git-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.gitFilter = chip.dataset.filter;
+    renderGitChips();
+    renderGit();
+  });
+
+  $('#manual-search').addEventListener('input', (e) => { state.manualQuery = e.target.value; renderManual(); });
+  $('#manual-sort').addEventListener('change', (e) => { state.manualSort = e.target.value; renderManual(); });
+  $('#manual-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.manualFilter = chip.dataset.filter;
+    renderManualChips();
+    renderManual();
+  });
+
+  for (const id of ['#git-body', '#manual-body']) {
+    $(id).addEventListener('click', (e) => {
+      const copyBtn = e.target.closest('.copy-btn');
+      if (copyBtn) {
+        e.stopPropagation();
+        copyText(copyBtn.dataset.copy || '', copyBtn);
+        return;
+      }
+      const actionBtn = e.target.closest('.action-btn, .link-btn, [data-action]');
+      if (actionBtn) {
+        e.stopPropagation();
+        const action = actionBtn.dataset.action || '';
+        if (action.startsWith('open-folder:')) {
+          openFolder(action.slice('open-folder:'.length));
+        } else if (action.startsWith('update:')) {
+          updateNode(action.slice('update:'.length));
+        } else if (action.startsWith('ai-review:')) {
+          reviewNode(action.slice('ai-review:'.length));
+        } else if (action.startsWith('ai-chat:')) {
+          openChat(action.slice('ai-chat:'.length));
+        } else if (action.startsWith('safety-review:')) {
+          runSafetyReview(action.slice('safety-review:'.length), actionBtn);
+        } else if (action.startsWith('safety-tools-run:')) {
+          runSafetyTools(action.slice('safety-tools-run:'.length), actionBtn);
+        }
+        return;
+      }
+      if (e.target.closest('a')) return;
+      const row = e.target.closest('tr.row');
+      if (!row) return;
+      toggleExpand(row.dataset.expand);
+    });
+  }
+}
+
+const HOLD_MS = 1500;
+function resetHoldGauge(btn) {
+  if (!btn) return;
+  const gauge = btn.querySelector('.hold-gauge');
+  if (gauge) { gauge.style.transition = 'none'; gauge.style.width = '0'; void gauge.offsetWidth; gauge.style.transition = ''; }
+}
+function startHold(btn) {
+  if (!btn) return;
+  if (btn._holdTimer) { clearTimeout(btn._holdTimer); btn._holdTimer = null; btn.classList.remove('holding'); resetHoldGauge(btn); }
+  btn.classList.add('holding');
+  const gauge = btn.querySelector('.hold-gauge');
+  if (gauge) { gauge.style.transition = `width ${HOLD_MS}ms linear`; gauge.style.width = '100%'; }
+  btn._holdTimer = setTimeout(() => {
+    btn._holdTimer = null;
+    btn.classList.remove('holding');
+    resetHoldGauge(btn);
+    btn._holdCompleted = true;
+    updateNode(btn.dataset.holdUpdate).finally(() => { setTimeout(() => { btn._holdCompleted = false; }, 1000); });
+  }, HOLD_MS);
+}
+function cancelHold(btn) {
+  if (!btn || !btn._holdTimer) return;
+  clearTimeout(btn._holdTimer);
+  btn._holdTimer = null;
+  btn.classList.remove('holding');
+  resetHoldGauge(btn);
+}
+
+document.addEventListener('pointerdown', (e) => {
+  const btn = e.target.closest('.holdable');
+  if (!btn) return;
+  startHold(btn);
+});
+document.addEventListener('pointerup', (e) => {
+  const btn = e.target.closest('.holdable') || document.querySelector('.holdable.holding');
+  cancelHold(btn);
+});
+document.addEventListener('pointercancel', (e) => {
+  const btn = document.querySelector('.holdable.holding');
+  cancelHold(btn);
+});
+document.addEventListener('pointerleave', (e) => {
+  const btn = e.target.closest ? e.target.closest('.holdable') : null;
+  if (btn) cancelHold(btn);
+});
+window.addEventListener('blur', () => {
+  const btn = document.querySelector('.holdable.holding');
+  cancelHold(btn);
+});
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.holdable');
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (btn.classList.contains('hold-copy') && !btn._holdCompleted) {
+    copyText(btn.dataset.copy || '', btn);
+  }
+  if (btn._holdCompleted) btn._holdCompleted = false;
+}, true);
+
+document.addEventListener('DOMContentLoaded', boot);

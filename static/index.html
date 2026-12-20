@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ComfyUI Node Update Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">◆</div>
+    <div>
+      <div class="brand-title-row">
+        <h1>Node Update Dashboard</h1>
+        <a class="brand-link github-link" href="https://github.com/IRocK93" target="_blank" rel="noopener noreferrer" title="Open my GitHub profile" aria-label="GitHub profile">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" fill="currentColor"/></svg>
+          <span>GitHub</span>
+        </a>
+        <a class="brand-link kofi-link" href="https://ko-fi.com/IRocK" target="_blank" rel="noopener noreferrer" title="Support this project on Ko-fi" aria-label="Buy me a coffee on Ko-fi">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h9v2.5A3.5 3.5 0 0 1 7.5 9h-2A3.5 3.5 0 0 1 2 5.5V3zm9 1h1.25a2 2 0 0 1 0 4H11M1.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 1c0 .5-.5.7-.5 1.3M7.5 1c0 .5-.5.7-.5 1.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          <span>Buy me a coffee</span>
+        </a>
+      </div>
+      <p class="brand-sub">ComfyUI custom nodes · read-only checks</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="last-checked" class="last-checked">Loading…</span>
+    <span id="last-age" class="last-age"></span>
+    <button id="ai-status-btn" class="btn ai-status" type="button" title="AI assistant status. Click to open settings.">AI: …</button>
+    <button id="help-btn" class="btn" type="button" aria-haspopup="dialog" aria-controls="help-modal">Help</button>
+    <button id="settings-btn" class="btn" type="button" aria-haspopup="dialog" aria-controls="settings-modal" title="ComfyUI folder, ComfyUI port and dashboard port. Auto-detect or edit them here.">Settings</button>
+    <button id="export-btn" class="btn" type="button" disabled title="Download the current check result as a JSON file (comfyui-node-check-YYYY-MM-DD.json). Use it to share or archive the data.">Export JSON</button>
+    <button id="refresh-btn" class="btn primary" type="button" title="Run a new check now. It scans custom_nodes again (added or removed folders), compares each git node with its remote, reads the registry cache again, and saves data/latest.json. Read-only. Takes about 20 seconds.">Refresh checks</button>
+  </div>
+</header>
+
+<div id="progress-wrap" class="progress-wrap hidden" role="status" aria-live="polite">
+  <div id="progress-track" class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+  <span id="progress-label" class="progress-label">Checking…</span>
+</div>
+<div id="error-banner" class="banner-error hidden" role="alert"></div>
+
+<main class="page">
+  <section id="cards" class="cards" aria-label="Summary"></section>
+
+  <div class="tabs-row">
+    <div class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab active" id="tab-btn-git" role="tab" aria-selected="true" aria-controls="panel-git" data-tab="git" type="button">Git nodes <span class="tab-count" id="tab-count-git">–</span></button>
+      <button class="tab" id="tab-btn-manual" role="tab" aria-selected="false" aria-controls="panel-manual" data-tab="manual" type="button">Manual installs <span class="tab-count" id="tab-count-manual">–</span></button>
+      <button class="tab" id="tab-btn-changes" role="tab" aria-selected="false" aria-controls="panel-changes" data-tab="changes" type="button">Changes <span class="tab-count" id="tab-count-changes">–</span></button>
+    </div>
+    <div id="meta-line" class="meta-line"></div>
+  </div>
+
+  <section id="panel-git" class="panel" role="tabpanel" aria-labelledby="tab-btn-git">
+    <div class="panel-head">
+      <h2>Git-based custom nodes <button class="q-btn" type="button" data-help="panel-git" title="About this panel" aria-label="About the git nodes panel">?</button></h2>
+      <p class="panel-sub">Compares your local commit with the remote branch head. No files change. Warning: local changes can block a pull.</p>
+    </div>
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="git-search" type="search" placeholder="Search folder, remote or branch…" autocomplete="off" aria-label="Search git nodes">
+      </div>
+      <div id="git-chips" class="chips" role="group" aria-label="Filter by status"></div>
+      <label class="sort-label">Sort
+        <select id="git-sort">
+          <option value="updates-first">Updates first</option>
+          <option value="name">Name (A–Z)</option>
+          <option value="recent">Recent local commit</option>
+          <option value="size">Folder size (largest first)</option>
+          <option value="downloads">Registry downloads (most first)</option>
+          <option value="stars">Registry stars (most first)</option>
+        </select>
+      </label>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="git-table">
+        <thead>
+          <tr>
+            <th class="num" title="Registry downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Registry stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Status</th><th>Branch</th><th>Last local commit</th><th>Last remote commit</th><th>Remote</th>
+          </tr>
+        </thead>
+        <tbody id="git-body"></tbody>
+      </table>
+    </div>
+    <p id="git-count" class="table-count"></p>
+  </section>
+
+  <section id="panel-manual" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-manual">
+    <div class="panel-head">
+      <h2>Manual installs <button class="q-btn" type="button" data-help="panel-manual" title="About this panel" aria-label="About the manual installs panel">?</button></h2>
+      <p class="panel-sub">Checks which manual folders match a pack in the ComfyUI Registry cache. A matched pack can be installed and updated by ComfyUI Manager.</p>
+    </div>
+    <div class="notice" id="registry-note"></div>
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="manual-search" type="search" placeholder="Search folder, pack or evidence…" autocomplete="off" aria-label="Search manual installs">
+      </div>
+      <div id="manual-chips" class="chips" role="group" aria-label="Filter manual installs"></div>
+      <label class="sort-label">Sort
+        <select id="manual-sort">
+          <option value="matched-first">Matches first</option>
+          <option value="name">Name (A–Z)</option>
+          <option value="version-first">Registry newer first</option>
+          <option value="size">Folder size (largest first)</option>
+          <option value="downloads">Registry downloads (most first)</option>
+          <option value="stars">Registry stars (most first)</option>
+        </select>
+      </label>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="manual-table">
+        <thead>
+          <tr>
+            <th class="num" title="Registry downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Registry stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Registry pack</th><th>Registry latest</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
+          </tr>
+        </thead>
+        <tbody id="manual-body"></tbody>
+      </table>
+    </div>
+    <p id="manual-count" class="table-count"></p>
+  </section>
+
+  <section id="panel-changes" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-changes">
+    <div class="panel-head">
+      <h2>Changes since last check <button class="q-btn" type="button" data-help="panel-changes" title="About this panel" aria-label="About the changes panel">?</button></h2>
+      <p class="panel-sub">What changed between the last two checks. New and removed nodes, status changes, and registry match changes.</p>
+    </div>
+    <div id="changes-body" class="changes-body"></div>
+  </section>
+
+  <details class="notes">
+    <summary>How the checks work and what they can miss</summary>
+    <div class="notes-body">
+      <h3>Git nodes</h3>
+      <ul>
+        <li><strong>Update available</strong> — the remote branch head is not in your local history. Use ComfyUI Manager, or run <code>git -C "&lt;folder&gt;" pull --ff-only</code>.</li>
+        <li><strong>Up to date</strong> — your local commit equals the remote branch head.</li>
+        <li><strong>Local commits ahead</strong> — the remote head is already part of your local history. You have extra local commits; nothing to pull.</li>
+        <li><strong>Check failed</strong> — the remote could not be read (for example, the repository was removed or renamed, or the network failed). Open the row to see the error.</li>
+        <li>The check runs <code>git ls-remote</code> only. It does not fetch or pull, and it changes no files. Local changes (dirty files) are shown, but they do not hide an update.</li>
+        <li>Detached HEAD folders are compared with the remote default branch. <code>git pull</code> does not update them.</li>
+        <li><strong>ComfyUI Manager</strong> — the folder matches a pack in the ComfyUI Registry cache. The row shows an <strong>ComfyUI Manager</strong> badge, and the detail row shows the pack id, the registry latest version and the evidence. This is information only: the status still comes from git. Use the <strong>ComfyUI Manager</strong> chip to show only these nodes.</li>
+      </ul>
+      <h3>Manual installs</h3>
+      <ul>
+        <li>A manual folder has no <code>.git</code> folder and no <code>.tracking</code> file, so Manager cannot update it.</li>
+        <li>A match comes from the folder name or <code>pyproject.toml</code> (project name and repository URL), compared with the ComfyUI Registry cache that ComfyUI-Manager keeps. README links are not used, because they often point to other packs.</li>
+        <li>Manager's own state tags manual folders as <code>cnr</code> with version <code>unknown</code>. That label is not a registry match; it only means the folder has no <code>.tracking</code> file.</li>
+        <li>The registry cache is refreshed by ComfyUI-Manager. If a pack is very new or unpublished, it may be missing from the cache.</li>
+      </ul>
+      <h3>Data</h3>
+      <p>Results are saved to <code>node-updates/data/latest.json</code>. The server is local and read-only: it listens on <code>127.0.0.1</code> and never changes a node folder.</p>
+    </div>
+  </details>
+</main>
+
+<div id="help-modal" class="modal-overlay hidden" role="presentation">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="help-title" tabindex="-1">
+    <div class="modal-head">
+      <div>
+        <h2 id="help-title">About this dashboard</h2>
+        <p class="modal-sub">What it does, what is on the screen, and how to use it.</p>
+      </div>
+      <button id="help-close" class="modal-close" type="button" aria-label="Close help" title="Close (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <section class="help-section">
+        <h3>Purpose</h3>
+        <p>This page checks your ComfyUI custom nodes without changing them. It finds these things:</p>
+        <ul>
+          <li><strong>Git updates:</strong> git-based nodes whose remote repository has a newer commit.</li>
+          <li><strong>Registry matches for git nodes:</strong> git nodes that also match a ComfyUI Registry pack. The row shows an <strong>ComfyUI Manager</strong> badge with the pack id and latest version. The git status does not change.</li>
+          <li><strong>Manual matches:</strong> manual installs that match a ComfyUI Registry pack, so ComfyUI Manager can update them.</li>
+        </ul>
+        <p class="help-note">All checks are read-only. The tool never fetches, pulls, installs, removes or edits a node folder.</p>
+      </section>
+
+      <section class="help-section">
+        <h3>How to use it</h3>
+        <ol>
+          <li>Click <strong>Refresh checks</strong> to run a new check. A progress bar shows the current step.</li>
+          <li>Click <strong>Settings</strong> to set or auto-detect the ComfyUI folder and the ports. Click <strong>Auto-detect</strong>, check the values, then click <strong>Save</strong>.</li>
+          <li>Click a <strong>summary card</strong> to open its list with the filter already set.</li>
+          <li>Click the round <strong>?</strong> button on a card or panel to read a short note about that part.</li>
+          <li>Click a <strong>row</strong> to expand it. The action tiles show what to do: <strong>Open on GitHub</strong> (GitHub icon), <strong>Update now</strong> (runs git pull in a terminal), or copy a command or pack id.</li>
+          <li>Use the <strong>Copy</strong> tiles to copy a command or a pack id. Open <strong>Why it matches</strong> to see the evidence.</li>
+          <li>Use <strong>Export JSON</strong> to download the full result file.</li>
+        </ol>
+      </section>
+
+      <section class="help-section">
+        <h3>Components</h3>
+        <dl class="help-list">
+          <dt>Top bar</dt>
+          <dd>Shows the last check time. It holds the <strong>Help</strong>, <strong>Settings</strong>, <strong>Export JSON</strong> and <strong>Refresh checks</strong> buttons. Next to the title are the <strong>GitHub</strong> button and the <strong>Buy me a coffee</strong> sponsor link. Both open in a new tab.</dd>
+          <dt>Settings</dt>
+          <dd>Opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. <strong>Auto-detect</strong> searches for the folder and tests the ComfyUI port, then fills the fields. Check or edit the values, then click <strong>Save</strong>. Values are saved to <code>config.json</code> in the <code>node-updates</code> folder. A new dashboard port works after you restart the server. The ComfyUI port is used by the <strong>Install in ComfyUI</strong> tile. The same window also holds the optional <strong>AI assistant</strong> settings.</dd>
+          <dt>Starting the dashboard</dt>
+          <dd>Double-click <code>start-dashboard.bat</code> in the <code>node-updates</code> folder. It starts the server and opens this page. Close the window to stop it.</dd>
+          <dt>Summary cards</dt>
+          <dd>Four totals: git updates available, git nodes up to date, manual installs with a registry match, and manual installs with no match. Each card is a shortcut to its list.</dd>
+          <dt>Tabs</dt>
+          <dd><strong>Git nodes</strong> lists git-based folders. <strong>Manual installs</strong> lists folders that have no <code>.git</code> folder and no <code>.tracking</code> file.</dd>
+          <dt>Search, filter chips and sort</dt>
+          <dd>Each tab has a search box, chips that filter by status, and a sort menu. The table count below the table shows how many rows are visible.</dd>
+          <dt>Tables and detail rows</dt>
+          <dd>The table shows the short result for each node. Click a row to see details: action tiles, paths, commits, warnings and match evidence. In the Git nodes tab, the detail row also shows registry pack information when the folder matches a registry pack.</dd>
+          <dt>Action tiles</dt>
+          <dd>Each open row starts with tiles that show the possible actions. <strong>GitHub icon</strong> = open the repository in your browser. <strong>ComfyUI icon</strong> = do the step in ComfyUI Manager. <strong>Copy icon</strong> = copy a terminal command. <strong>Box icon</strong> = registry pack id, click to copy. <strong>Shield icon</strong> = safety tools: run pip-audit and bandit checks (no files are changed).</dd>
+          <dt>AI assistant</dt>
+          <dd>Optional. Enable it in <strong>Settings</strong>, choose <strong>Local</strong> or <strong>Online</strong>, test the connection, then pick a model. Use the floating chat button or the review action on a node. A review shows <strong>System facts (from git)</strong> first, then the AI fields: changes, risk, recommendation, reason, conflicts, evidence and limits. The server checks the recommendation against git facts and lists its checks under <strong>System checks</strong>. Open <strong>Message sent to the AI model</strong> to see the exact system and user text that was sent. The round <strong>?</strong> next to the section explains what data is sent to the model. <strong>Temperature</strong> and <strong>Max tokens</strong> control reply style and length.</dd>
+          <dt>Round ? buttons</dt>
+          <dd>A round <strong>?</strong> button on each summary card and each panel opens a short note about that card or panel. Close it with ✕, Esc, or a click outside.</dd>
+          <dt>Registry badge</dt>
+          <dd>In the Git nodes tab, a blue <strong>ComfyUI Manager</strong> badge means the folder also matches a pack in the ComfyUI Registry cache. It is extra information. It does not change the git status. The <strong>ComfyUI Manager</strong> chip shows only these nodes.</dd>
+          <dt>Status badges</dt>
+          <dd>Colours show the state: amber = update or review, green = up to date or matched, blue = local commits ahead, red = check failed, grey = no remote or no match.</dd>
+          <dt>How the checks work</dt>
+          <dd>The notes panel at the bottom explains the rules and the limits of the checks.</dd>
+        </dl>
+      </section>
+
+      <section class="help-section">
+        <h3>Behind the page</h3>
+        <ul>
+          <li><code>checker.py</code> scans <code>custom_nodes</code>, runs read-only <code>git ls-remote</code> checks, matches git and manual folders against the registry cache, and writes <code>data/latest.json</code>.</li>
+          <li><code>server.py</code> is a local server on <code>127.0.0.1</code>. It sends the page and the result data, opens the browser on start (use <code>--no-open</code> to stop that), and runs a new check when you click <strong>Refresh checks</strong>.</li>
+          <li><code>start-dashboard.bat</code> starts the server with the ComfyUI venv Python. Double-click it to start.</li>
+          <li>The page reads only the saved result. It has no login. The optional AI assistant sends data to the endpoint you configure, so review its settings before use.</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="settings-modal" class="modal-overlay hidden" role="presentation">
+  <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+    <div class="modal-head">
+      <div>
+        <h2 id="settings-title">Settings</h2>
+        <p class="modal-sub">Set the folders and ports. Saved to config.json in the node-updates folder.</p>
+      </div>
+      <button id="settings-close" class="modal-close" type="button" aria-label="Close settings" title="Close (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="settings-form" class="settings-form" novalidate>
+        <section class="settings-section">
+          <div class="settings-section-head">
+            <h3>ComfyUI</h3>
+            <div class="settings-actions">
+              <button id="settings-detect" class="btn primary" type="button" title="Search this computer for a ComfyUI folder and test the ComfyUI port, then fill the fields below.">Auto-detect</button>
+              <span id="detect-status" class="settings-status" role="status"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="set-data-dir"><span class="step">1</span> ComfyUI folder</label>
+            <input id="set-data-dir" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\...\Documents\ComfyUI">
+            <p id="set-data-dir-hint" class="field-hint">The folder that contains <code>custom_nodes</code>.</p>
+            <button id="set-validate" class="btn small" type="button" title="Check that this folder has custom_nodes and a Manager registry cache, without a full scan.">Validate this folder</button>
+          </div>
+          <div class="field">
+            <label>Python used by dashboard</label>
+            <p id="set-python" class="field-hint"></p>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="set-comfy-port"><span class="step">2</span> ComfyUI port</label>
+              <input id="set-comfy-port" type="number" min="1" max="65535" step="1">
+              <p id="set-comfy-port-hint" class="field-hint">Used by the “Install in ComfyUI” tile. Standard port: 8188.</p>
+              <button id="set-validate-port" class="btn small" type="button" title="Check that ComfyUI responds on this port.">Validate port</button>
+            </div>
+            <div class="field">
+              <label for="set-port"><span class="step">3</span> Dashboard port</label>
+              <input id="set-port" type="number" min="1" max="65535" step="1">
+              <p id="set-port-hint" class="field-hint">The port of this page. Standard port: 8765. A new port works after you restart the server.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-head">
+            <div class="settings-section-title">
+              <h3>AI assistant (optional)</h3>
+              <button class="q-btn" type="button" data-help="ai-assistant" title="About the AI assistant" aria-label="About the AI assistant">?</button>
+            </div>
+            <label class="toggle-switch large" title="Enable AI assistant">
+              <input id="set-ai-enabled" type="checkbox" aria-label="Enable AI assistant">
+              <span class="toggle-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div id="ai-options" class="ai-options">
+          <div class="ai-mode-row">
+            <div class="field ai-mode-field">
+              <label>Mode</label>
+              <div class="toggle-group" id="ai-mode-toggle">
+                <button type="button" class="toggle-btn" data-mode="local">Local</button>
+                <button type="button" class="toggle-btn" data-mode="online">Online</button>
+              </div>
+              <select id="set-ai-mode" class="hidden-select">
+                <option value="local">Local</option>
+                <option value="online">Online</option>
+              </select>
+            </div>
+            <div class="field ai-preset-field">
+              <label for="set-ai-preset">AI Endpoint</label>
+              <select id="set-ai-preset"></select>
+            </div>
+            <div class="field ai-restore-field">
+              <label>&nbsp;</label>
+              <button id="set-ai-restore" class="btn small" type="button" title="Restore the selected preset's default URL and model.">Restore endpoint's defaults</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="set-ai-base">Endpoint URL</label>
+            <input id="set-ai-base" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:11434/v1">
+            <p class="field-hint">OpenAI-compatible endpoint. Works with Ollama, LM Studio, OpenAI, and others.</p>
+          </div>
+          <div class="field">
+            <label for="set-ai-key">API key</label>
+            <div class="ai-key-row">
+              <input id="set-ai-key" type="password" autocomplete="off" placeholder="Leave blank to keep the saved key">
+              <div class="settings-actions">
+                <button id="set-ai-test" class="btn small" type="button">Test connection</button>
+                <span id="ai-test-status" class="settings-status" role="status"></span>
+              </div>
+            </div>
+            <p class="field-hint">Stored only in config.json on this computer. Warning: the key is saved in plain text.</p>
+          </div>
+          <div class="field">
+            <label for="set-ai-model">Model</label>
+            <select id="set-ai-model"></select>
+            <p class="field-hint">Pick a model after a successful test.</p>
+          </div>
+          <div class="field inline">
+            <label for="set-ai-temp">Temperature</label>
+            <input id="set-ai-temp" type="number" min="0" max="2" step="0.1" value="0.2">
+            <label for="set-ai-tokens">Max tokens</label>
+            <input id="set-ai-tokens" type="number" min="64" max="8192" step="64" value="1024">
+          </div>
+          <div class="field clear-key-block">
+            <label>Clear saved key</label>
+            <div class="toggle-yn" id="clear-key-toggle">
+              <button type="button" class="yn-btn yes" data-val="yes">Yes</button>
+              <button type="button" class="yn-btn no active" data-val="no">No</button>
+            </div>
+            <input id="set-ai-clear" type="checkbox" class="hidden-check">
+            <p class="field-hint warn">Warning: Yes only marks the key for removal. The saved key is deleted from config.json when you click Save. Closing settings without Save keeps the key.</p>
+          </div>
+          </div>
+        </section>
+
+        <div id="settings-msg" class="settings-msg hidden" role="alert"></div>
+        <div class="settings-buttons">
+          <button id="settings-cancel" class="btn" type="button">Cancel</button>
+          <button id="settings-save" class="btn primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="info-modal" class="modal-overlay hidden" role="presentation">
+  <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="info-title" tabindex="-1">
+    <div class="modal-head">
+      <div>
+        <h2 id="info-title"></h2>
+        <p class="modal-sub" id="info-sub"></p>
+      </div>
+      <button id="info-close" class="modal-close" type="button" aria-label="Close" title="Close (Esc)">✕</button>
+    </div>
+    <div class="modal-body" id="info-body"></div>
+  </div>
+</div>
+
+<div id="chat-panel" class="chat-panel hidden" role="dialog" aria-label="AI chat">
+  <div class="chat-head">
+    <strong>AI assistant</strong>
+    <button id="chat-close" class="modal-close" type="button" aria-label="Close chat">✕</button>
+  </div>
+  <div id="chat-messages" class="chat-messages"></div>
+  <div id="chat-review" class="chat-review hidden"></div>
+  <form id="chat-form" class="chat-form">
+    <input id="chat-input" type="text" placeholder="Ask about a node or an update…" autocomplete="off">
+    <button class="btn primary small" type="submit">Send</button>
+  </form>
+</div>
+
+<button id="chat-fab" class="chat-fab" type="button" title="Open the AI chat window." aria-label="Open AI chat">💬</button>
+<script src="/static/app.js"></script>
+</body>
+</html>

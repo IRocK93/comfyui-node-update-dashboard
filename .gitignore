@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+data/latest.json
+data/latest.prev.json
+config.json
+config.json.tmp
+data/latest.json.tmp
+data/latest.prev.json.tmp
