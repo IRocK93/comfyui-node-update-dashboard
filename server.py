@@ -1260,7 +1260,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if sys.platform == "win32":
                 subprocess.Popen(
-                    ["cmd", "/k", 'git -C "' + node_path + '" pull --ff-only --verbose'],
+                    ["cmd", "/k", "git pull --ff-only --verbose"],
+                    cwd=node_path,
                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
                 )
             elif sys.platform == "darwin":
