@@ -1674,10 +1674,23 @@ async function reviewNode(name) {
   }
 }
 
+async function exitDashboard() {
+  const ok = window.confirm('Stop the dashboard server now?\n\nThe page will stop working after this.\n\nContinue?');
+  if (!ok) return;
+  try {
+    await fetch('/api/shutdown', { method: 'POST' });
+  } catch (err) {
+    // The server may already be down.
+  }
+  document.body.innerHTML = '<div style="padding:40px;text-align:center;font-family:sans-serif;">The dashboard server has stopped. You can close this tab.</div>';
+}
+
 function bindEvents() {
   $('#help-btn').addEventListener('click', openHelp);
   $('#settings-btn').addEventListener('click', openSettings);
   $('#ai-status-btn').addEventListener('click', openSettings);
+  const exitBtn = $('#exitBtn');
+  if (exitBtn) exitBtn.addEventListener('click', exitDashboard);
   const fab = $('#chat-fab');
   if (fab) fab.addEventListener('click', () => openChat());
   const enableCb = $('#set-ai-enabled');

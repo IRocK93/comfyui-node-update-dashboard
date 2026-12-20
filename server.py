@@ -51,6 +51,7 @@ import checker
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
+HTTPD = None
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -1270,6 +1271,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 subprocess.Popen(["x-terminal-emulator", "-e", "git -C '" + node_path + "' pull --ff-only --verbose"])
             self.send_json({"started": name, "path": node_path})
+        elif path == "/api/shutdown":
+            self.send_json({"stopped": True})
+            httpd = globals().get("HTTPD")
+            if httpd is not None:
+                threading.Thread(target=httpd.shutdown, daemon=True).start()
         elif path == "/api/ai/models":
             body = self.read_json_body()
             cfg = checker.load_config()
@@ -1618,6 +1624,8 @@ def main():
 
     ThreadingHTTPServer.allow_reuse_address = True
     httpd = ThreadingHTTPServer((args.host, port), Handler)
+    global HTTPD
+    HTTPD = httpd
     url = f"http://{args.host}:{port}"
     print(f"Node update dashboard: {url}", flush=True)
     print(f"Serving static files from {STATIC}", flush=True)

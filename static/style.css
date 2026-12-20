@@ -126,6 +126,8 @@ code {
 .brand-link.github-link:hover { background: #283042; border-color: var(--accent); color: #fff; }
 .brand-link.kofi-link { background: linear-gradient(180deg, #ff7066, #f0554f); border-color: #ff8a80; color: #fff; box-shadow: 0 3px 12px rgba(240, 85, 79, 0.3); }
 .brand-link.kofi-link:hover { background: linear-gradient(180deg, #ff8378, #f5655e); border-color: #ffb0a8; }
+.brand-link.exit-link { background: #2a2f3a; border-color: #4b5563; color: var(--text); }
+.brand-link.exit-link:hover { background: #3a4150; border-color: #6b7280; color: #fff; }
 .brand-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
