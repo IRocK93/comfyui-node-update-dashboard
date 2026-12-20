@@ -1038,7 +1038,8 @@ async function runSafetyTools(name, btn) {
 async function updateNode(name) {
   const ok = window.confirm(
     'Update "' + name + '" now?\n\n' +
-    'This runs "git pull --ff-only" in a new terminal window.\n' +
+    'This runs git fetch, then a fast-forward pull.\n' +
+    'If upstream rewrote history, it resets to origin/main when your working tree is clean.\n' +
     'Make sure you have no uncommitted changes first.\n\n' +
     'Continue?'
   );

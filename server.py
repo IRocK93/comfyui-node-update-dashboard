@@ -1260,7 +1260,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if sys.platform == "win32":
                 subprocess.Popen(
-                    ["cmd", "/k", "git pull --ff-only --verbose"],
+                    ["cmd", "/k", "git fetch --verbose origin && (git merge --ff-only --verbose origin/main || (git status --porcelain | findstr /R \".\" >nul && (echo Working tree has local changes. Update aborted. Commit or stash first.) || (git reset --hard origin/main)))"],
                     cwd=node_path,
                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
                 )
