@@ -10,6 +10,8 @@ protect before you pull.
 
 [GitHub](https://github.com/IRocK93) · [Buy me a coffee](https://ko-fi.com/IRocK)
 
+![Dashboard screenshot](docs/screenshot.png)
+
 ## Why this tool
 
 - **See updates fast.** It checks every git-based custom node on your machine
