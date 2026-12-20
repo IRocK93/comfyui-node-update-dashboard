@@ -1,8 +1,10 @@
 """Local dashboard server for the node update checker.
 
-Start:
-    "python" \
-        "/path/to/node-updates/server.py"
+Start (from this folder):
+    python server.py
+
+Or by hand:
+    python /path/to/node-updates/server.py
 
 Open http://127.0.0.1:8765 in a browser.
 Only the Python standard library is used. The server binds to 127.0.0.1.

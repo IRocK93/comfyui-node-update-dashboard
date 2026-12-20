@@ -1,8 +1,10 @@
 """Check ComfyUI custom nodes for updates (read-only).
 
-Run with the ComfyUI venv Python:
-    "python" \
-        "/path/to/node-updates/checker.py"
+Run with Python 3.11 or newer (the ComfyUI venv Python is known to work):
+    python checker.py
+
+Or by hand:
+    python /path/to/node-updates/checker.py
 
 What it does:
 - For every git custom node: compares the local HEAD with the remote branch
