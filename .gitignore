@@ -6,3 +6,6 @@ config.json
 config.json.tmp
 data/latest.json.tmp
 data/latest.prev.json.tmp
+
+# Local notes
+HANDOVER.md
