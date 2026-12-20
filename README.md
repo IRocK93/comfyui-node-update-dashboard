@@ -121,7 +121,6 @@ python server.py --port 8766
 ```
 node-updates/
 ├─ README.md            This guide: setup, rules, API, data schema
-├─ HANDOVER.md          Project state, decisions, findings, next steps
 ├─ .gitignore           Runtime output and Python cache
 ├─ LICENSE              MIT license
 ├─ checker.py           Scan, git checks, registry matching, writes data/latest.json
