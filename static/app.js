@@ -1039,7 +1039,7 @@ async function updateNode(name) {
   const ok = window.confirm(
     'Update "' + name + '" now?\n\n' +
     'This runs git fetch, then a fast-forward pull.\n' +
-    'If upstream rewrote history, it resets to origin/main when your working tree is clean.\n' +
+    'If upstream rewrote history, it resets to the tracked upstream branch when your working tree is clean.\n' +
     'Make sure you have no uncommitted changes first.\n\n' +
     'Continue?'
   );
