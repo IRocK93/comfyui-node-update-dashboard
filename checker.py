@@ -31,7 +31,7 @@ import tomllib
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 SAFETY_PATTERNS = [
     ("eval or exec", r"(?<![\w.])(eval|exec)\s*\(|\bbuiltins\.(eval|exec)\s*\("),
@@ -53,14 +53,72 @@ DEFAULT_PORT = 8765
 DEFAULT_COMFYUI_PORT = 8188
 LATEST = os.path.join(HERE, "data", "latest.json")
 PREV = os.path.join(HERE, "data", "latest.prev.json")
+HISTORY = os.path.join(HERE, "data", "history.json")
+HISTORY_MAX_RUNS = 60
+LOCAL_NOTE_MAX = 500
 
 DATA = CUSTOM = MANAGER_DIR = MANAGER_HISTORY = MANAGER_CACHE = ""
+
+
+def _bad_node_name(name):
+    return (
+        not name or len(name) > 200
+        or "/" in name or "\\" in name or ".." in name or "\x00" in name
+    )
+
+
+def clean_notes(raw):
+    """Return a clean name -> note map (short local notes)."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, text in raw.items():
+        key = str(name or "").strip()
+        if _bad_node_name(key):
+            continue
+        note = str(text or "").strip()[:LOCAL_NOTE_MAX]
+        if note:
+            out[key] = note
+        if len(out) >= 2000:
+            break
+    return out
+
+
+def clean_ignored(raw):
+    """Return a clean list of ignored node folder names."""
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        name = str(item or "").strip()
+        if _bad_node_name(name) or name in out:
+            continue
+        out.append(name)
+    return out
+
+
+def clean_pins(raw):
+    """Return a clean name -> pin map. A pin keeps a node at one version."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, pin in raw.items():
+        key = str(name or "").strip()
+        if _bad_node_name(key) or not isinstance(pin, dict):
+            continue
+        commit = str(pin.get("commit") or "").strip()[:64]
+        version = str(pin.get("version") or "").strip()[:64]
+        if not commit and not version:
+            continue
+        out[key] = {"commit": commit, "version": version}
+    return out
 
 
 def load_config():
     """Read config.json. Return defaults when the file is missing or bad."""
     out = {
         "data_dir": "", "port": DEFAULT_PORT, "comfyui_port": DEFAULT_COMFYUI_PORT,
+        "notes": {}, "ignored": [], "pins": {},
         "ai": {
             "enabled": False, "base_url": "", "model": "", "api_key": "",
             "endpoint_type": "", "preset": "",
@@ -76,6 +134,9 @@ def load_config():
         return out
     if isinstance(raw.get("data_dir"), str):
         out["data_dir"] = raw["data_dir"].strip()
+    out["notes"] = clean_notes(raw.get("notes"))
+    out["ignored"] = clean_ignored(raw.get("ignored"))
+    out["pins"] = clean_pins(raw.get("pins"))
     for key in ("port", "comfyui_port"):
         try:
             value = int(raw.get(key))
@@ -1087,7 +1148,263 @@ def save_result(result):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
     os.replace(tmp, LATEST)
+    try:
+        append_history(result)
+    except Exception:  # noqa: BLE001
+        pass
     return LATEST
+
+
+# --------------------------------------------------------------------------
+# short check history (data/history.json, last HISTORY_MAX_RUNS checks)
+# --------------------------------------------------------------------------
+
+def load_history():
+    """Read data/history.json. Return an empty history when it is missing or bad."""
+    try:
+        with open(HISTORY, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:  # noqa: BLE001
+        return {"version": 1, "runs": []}
+    runs = raw.get("runs") if isinstance(raw, dict) else None
+    if not isinstance(runs, list):
+        return {"version": 1, "runs": []}
+    return {"version": 1, "runs": [r for r in runs if isinstance(r, dict)]}
+
+
+def history_run(result):
+    """Make one small history record from a full check result."""
+    result = result if isinstance(result, dict) else {}
+    git = {}
+    for it in ((result.get("git") or {}).get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        name = str(it.get("name") or "").strip()
+        if not name:
+            continue
+        git[name] = {
+            "status": str(it.get("status") or ""),
+            "dirty": bool(it.get("dirty")),
+            "local_head": str(it.get("local_head") or ""),
+        }
+    manual = {}
+    for it in ((result.get("manual") or {}).get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        name = str(it.get("name") or "").strip()
+        if not name:
+            continue
+        pack = it.get("pack") if isinstance(it.get("pack"), dict) else {}
+        local = it.get("local") if isinstance(it.get("local"), dict) else {}
+        manual[name] = {
+            "matched": bool(it.get("matched")),
+            "version_state": str(it.get("version_state") or ""),
+            "version": str(local.get("version") or ""),
+            "latest": str(pack.get("version") or ""),
+        }
+    counts = (result.get("git") or {}).get("counts") or {}
+    return {
+        "at": str(result.get("generated_at") or now_iso()),
+        "duration_seconds": result.get("duration_seconds", 0),
+        "git_counts": {str(k): int(v) for k, v in counts.items()} if isinstance(counts, dict) else {},
+        "git": git,
+        "manual": manual,
+    }
+
+
+def append_history(result, history=None):
+    """Add one record to data/history.json and keep only the newest runs."""
+    data = history if isinstance(history, dict) else load_history()
+    runs = [r for r in (data.get("runs") or []) if isinstance(r, dict)]
+    runs.append(history_run(result))
+    if len(runs) > HISTORY_MAX_RUNS:
+        runs = runs[-HISTORY_MAX_RUNS:]
+    data = {"version": 1, "runs": runs}
+    os.makedirs(os.path.dirname(HISTORY), exist_ok=True)
+    tmp = HISTORY + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, HISTORY)
+    return data
+
+
+def _parse_time(value):
+    try:
+        return dt.datetime.fromisoformat(str(value))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _run_section(run, key):
+    """Return one section map ('git' or 'manual') of a history run; {} if absent."""
+    value = run.get(key) if isinstance(run, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _waiting_span(runs, name, section, field, value):
+    """Return (since, days): how long name kept field == value up to the last run."""
+    since = str(runs[-1].get("at") or "")
+    for run in reversed(runs):
+        item = _run_section(run, section).get(name)
+        if isinstance(item, dict) and item.get(field) == value:
+            since = str(run.get("at") or since)
+        else:
+            break
+    last_dt = _parse_time(runs[-1].get("at"))
+    since_dt = _parse_time(since)
+    days = 0
+    if last_dt and since_dt:
+        try:
+            days = round(max(0.0, (last_dt - since_dt).total_seconds() / 86400), 1)
+        except TypeError:
+            days = 0
+    return since, days
+
+
+def summarize_history(history):
+    """Turn saved runs into waiting times, updates, changes and error counts.
+
+    Includes git nodes and manual install folders. All data comes from
+    data/history.json only; nothing here is exported.
+    """
+    runs = []
+    if isinstance(history, dict):
+        runs = [r for r in (history.get("runs") or []) if isinstance(r, dict)]
+    total = len(runs)
+    nodes = {}
+    manual = {}
+
+    def entry(name):
+        if name not in nodes:
+            nodes[name] = {
+                "name": name, "status": "", "waiting_since": "",
+                "waiting_days": 0, "error_count": 0, "last_error_at": "",
+                "dirty": False, "local_head": "",
+            }
+        return nodes[name]
+
+    def manual_entry(name):
+        if name not in manual:
+            manual[name] = {
+                "name": name, "matched": False, "version_state": "",
+                "version": "", "latest": "", "waiting_since": "",
+                "waiting_days": 0,
+            }
+        return manual[name]
+
+    # Git: error frequency per node, across all saved runs.
+    for run in runs:
+        at = str(run.get("at") or "")
+        for name, info in _run_section(run, "git").items():
+            if not isinstance(info, dict):
+                continue
+            e = entry(str(name))
+            if info.get("status") == "error":
+                e["error_count"] += 1
+                e["last_error_at"] = at
+
+    # Current state and waiting time from the newest run.
+    if runs:
+        last = runs[-1]
+        for name, info in _run_section(last, "git").items():
+            if not isinstance(info, dict):
+                continue
+            e = entry(str(name))
+            e["status"] = str(info.get("status") or "")
+            e["dirty"] = bool(info.get("dirty"))
+            e["local_head"] = str(info.get("local_head") or "")
+            if e["status"] == "update-available":
+                e["waiting_since"], e["waiting_days"] = _waiting_span(
+                    runs, str(name), "git", "status", "update-available"
+                )
+        for name, info in _run_section(last, "manual").items():
+            if not isinstance(info, dict):
+                continue
+            e = manual_entry(str(name))
+            e["matched"] = bool(info.get("matched"))
+            e["version_state"] = str(info.get("version_state") or "")
+            e["version"] = str(info.get("version") or "")
+            e["latest"] = str(info.get("latest") or "")
+            if e["version_state"] == "older":
+                e["waiting_since"], e["waiting_days"] = _waiting_span(
+                    runs, str(name), "manual", "version_state", "older"
+                )
+
+    # Updates and changes between two saved runs.
+    updated = []
+    manual_changes = []
+    for i in range(1, len(runs)):
+        at = str(runs[i].get("at") or "")
+        prev_git = _run_section(runs[i - 1], "git")
+        for name, info in _run_section(runs[i], "git").items():
+            if not isinstance(info, dict):
+                continue
+            old = prev_git.get(name)
+            if not isinstance(old, dict):
+                continue
+            if old.get("status") == "update-available" and info.get("status") in ("up-to-date", "local-ahead"):
+                updated.append({
+                    "kind": "git", "name": str(name), "at": at,
+                    "from": "update-available", "to": str(info.get("status") or ""),
+                    "old_head": str(old.get("local_head") or ""),
+                    "new_head": str(info.get("local_head") or ""),
+                })
+        prev_manual = _run_section(runs[i - 1], "manual")
+        for name, info in _run_section(runs[i], "manual").items():
+            if not isinstance(info, dict):
+                continue
+            old = prev_manual.get(name)
+            if not isinstance(old, dict):
+                continue
+            name = str(name)
+            old_vs = str(old.get("version_state") or "")
+            new_vs = str(info.get("version_state") or "")
+            old_ver = str(old.get("version") or "")
+            new_ver = str(info.get("version") or "")
+            if old_vs == "older" and new_vs in ("same", "newer"):
+                updated.append({
+                    "kind": "manual", "name": name, "at": at,
+                    "from": old_vs, "to": new_vs,
+                    "old_version": old_ver, "new_version": new_ver,
+                    "latest": str(info.get("latest") or old.get("latest") or ""),
+                })
+            if old_vs != new_vs:
+                manual_changes.append({
+                    "name": name, "at": at, "field": "version",
+                    "from": old_vs, "to": new_vs,
+                    "old_version": old_ver, "new_version": new_ver,
+                    "old_latest": str(old.get("latest") or ""),
+                    "new_latest": str(info.get("latest") or ""),
+                })
+            old_match = bool(old.get("matched"))
+            new_match = bool(info.get("matched"))
+            if old_match != new_match:
+                manual_changes.append({
+                    "name": name, "at": at, "field": "match",
+                    "from": "matched" if old_match else "unmatched",
+                    "to": "matched" if new_match else "unmatched",
+                })
+    updated.reverse()
+    manual_changes.reverse()
+
+    recent_runs = []
+    for run in reversed(runs[-10:]):
+        recent_runs.append({
+            "at": str(run.get("at") or ""),
+            "duration_seconds": run.get("duration_seconds", 0),
+            "git_counts": run.get("git_counts") if isinstance(run.get("git_counts"), dict) else {},
+            "nodes": len(_run_section(run, "git")),
+            "manual_nodes": len(_run_section(run, "manual")),
+        })
+
+    return {
+        "total_runs": total,
+        "nodes": nodes,
+        "manual": manual,
+        "updated": updated[:50],
+        "manual_changes": manual_changes[:50],
+        "runs": recent_runs,
+    }
 
 
 def main():

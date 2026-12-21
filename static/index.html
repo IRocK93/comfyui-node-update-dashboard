@@ -54,6 +54,7 @@
       <button class="tab active" id="tab-btn-git" role="tab" aria-selected="true" aria-controls="panel-git" data-tab="git" type="button">Git nodes <span class="tab-count" id="tab-count-git">–</span></button>
       <button class="tab" id="tab-btn-manual" role="tab" aria-selected="false" aria-controls="panel-manual" data-tab="manual" type="button">Manual installs <span class="tab-count" id="tab-count-manual">–</span></button>
       <button class="tab" id="tab-btn-changes" role="tab" aria-selected="false" aria-controls="panel-changes" data-tab="changes" type="button">Changes <span class="tab-count" id="tab-count-changes">–</span></button>
+      <button class="tab" id="tab-btn-history" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history" type="button">History <span class="tab-count" id="tab-count-history">–</span></button>
     </div>
     <div id="meta-line" class="meta-line"></div>
   </div>
@@ -137,6 +138,14 @@
     <div id="changes-body" class="changes-body"></div>
   </section>
 
+  <section id="panel-history" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-history">
+    <div class="panel-head">
+      <h2>Check history <button class="q-btn" type="button" data-help="panel-history" title="About this panel" aria-label="About the check history panel">?</button></h2>
+      <p class="panel-sub">Saved checks from this computer. See how long an update waits, which git nodes and manual folders were updated, how manual folders changed, and how often a git check fails.</p>
+    </div>
+    <div id="history-body" class="changes-body"></div>
+  </section>
+
   <details class="notes">
     <summary>How the checks work and what they can miss</summary>
     <div class="notes-body">
@@ -156,6 +165,14 @@
         <li>A match comes from the folder name or <code>pyproject.toml</code> (project name and repository URL), compared with the ComfyUI Registry cache that ComfyUI-Manager keeps. README links are not used, because they often point to other packs.</li>
         <li>Manager's own state tags manual folders as <code>cnr</code> with version <code>unknown</code>. That label is not a registry match; it only means the folder has no <code>.tracking</code> file.</li>
         <li>The registry cache is refreshed by ComfyUI-Manager. If a pack is very new or unpublished, it may be missing from the cache.</li>
+      </ul>
+      <h3>Local notes, ignore list, pins and history</h3>
+      <ul>
+        <li>Open a row to add a short <strong>note</strong> for the folder, for example <em>custom fix applied</em>.</li>
+        <li><strong>Ignore</strong> hides a folder from the lists. Use the <strong>Ignored</strong> chip to see it again and show it again.</li>
+        <li><strong>Pin</strong> keeps a folder at the current version and mutes its update alert. The pin stops when the folder version changes. Use the <strong>Pinned</strong> chip to see pins and remove them.</li>
+        <li>These items are saved in <code>node-updates/config.json</code> on this computer. They are not part of Export JSON.</li>
+        <li>Each check also adds a short record to <code>node-updates/data/history.json</code> (newest 60 checks). It covers git nodes and manual folders. Open the <strong>History</strong> tab to see waiting times, updated nodes and manual folders, manual install changes and failed checks.</li>
       </ul>
       <h3>Data</h3>
       <p>Results are saved to <code>node-updates/data/latest.json</code>. The server is local and read-only: it listens on <code>127.0.0.1</code> and never changes a node folder.</p>
@@ -218,6 +235,10 @@
           <dd>Each open row starts with tiles that show the possible actions. <strong>GitHub icon</strong> = open the repository in your browser. <strong>ComfyUI icon</strong> = do the step in ComfyUI Manager. <strong>Copy icon</strong> = copy a terminal command. <strong>Box icon</strong> = registry pack id, click to copy. <strong>Shield icon</strong> = safety tools: run pip-audit and bandit checks (no files are changed).</dd>
           <dt>AI assistant</dt>
           <dd>Optional. Enable it in <strong>Settings</strong>, choose <strong>Local</strong> or <strong>Online</strong>, test the connection, then pick a model. Use the floating chat button or the review action on a node. A review shows <strong>System facts (from git)</strong> first, then the AI fields: changes, risk, recommendation, reason, conflicts, evidence and limits. The server checks the recommendation against git facts and lists its checks under <strong>System checks</strong>. Open <strong>Message sent to the AI model</strong> to see the exact system and user text that was sent. The round <strong>?</strong> next to the section explains what data is sent to the model. <strong>Temperature</strong> and <strong>Max tokens</strong> control reply style and length.</dd>
+          <dt>Notes, Ignore and Pin</dt>
+          <dd>Open a row to add a short note, ignore the folder, or pin it to its current version. A note shows a <strong>note</strong> badge on the row. An ignored folder is hidden from the lists; the <strong>Ignored</strong> chip shows it so you can bring it back. A pin mutes the update alert while the folder stays at the same version; the <strong>Pinned</strong> chip shows all pins so you can remove them. All three are saved in <code>config.json</code> and are not part of Export JSON.</dd>
+          <dt>History tab</dt>
+          <dd>Shows the last saved checks for git nodes and manual folders: how long a git update or a newer manual version has been waiting, which git nodes moved from update available to up to date, which manual folders moved from registry newer to same or local newer, registry match and version changes for manual folders, and which git nodes failed their remote check and how often. It is saved in <code>data/history.json</code> on this computer and is not part of Export JSON.</dd>
           <dt>Round ? buttons</dt>
           <dd>A round <strong>?</strong> button on each summary card and each panel opens a short note about that card or panel. Close it with ✕, Esc, or a click outside.</dd>
           <dt>Registry badge</dt>

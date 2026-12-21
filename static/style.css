@@ -896,3 +896,17 @@ button.action-tile:active { transform: translateY(1px); }
 .field.inline { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 .field.inline input { width: 90px; }
 .check { display: flex; align-items: center; gap: var(--space-2); }
+
+/* ---------- Notes, ignore, pin and history ---------- */
+.note-block { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--border-soft, #1d2533); border-radius: 10px; background: var(--panel-2, #1a2130); font-size: 12.5px; }
+.note-label { display: block; font-weight: 600; color: var(--text, #e6edf7); }
+.note-input { display: block; width: 100%; margin-top: var(--space-2); padding: var(--space-2); border: 1px solid var(--border-soft, #1d2533); border-radius: 8px; background: var(--bg, #0b0e13); color: var(--text, #e6edf7); font: inherit; resize: vertical; box-sizing: border-box; }
+.note-input:focus-visible { outline: 2px solid var(--accent, #6ea8fe); outline-offset: 1px; }
+.note-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+.note-status { color: var(--muted); font-size: 12px; }
+.mini-badge.pin { color: #a9caff; background: var(--blue-bg); border: 1px solid rgba(125, 176, 255, 0.3); }
+.mini-badge.pin.stale { opacity: 0.65; border-style: dashed; }
+.mini-badge.note { color: #d9c7ff; background: rgba(150, 110, 255, 0.16); border: 1px solid rgba(150, 110, 255, 0.3); }
+.mini-badge.off { color: #b5c0d0; background: var(--grey-bg); border: 1px solid rgba(154, 167, 186, 0.25); }
+tr.is-ignored { opacity: 0.62; }
+.history-table .h-num { text-align: right; white-space: nowrap; }

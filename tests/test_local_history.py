@@ -1,0 +1,258 @@
+"""Tests for local notes/lists and the short check history (stdlib only)."""
+
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import checker  # noqa: E402
+import server  # noqa: E402
+
+
+def make_run(at, items, counts=None, manual=None):
+    return {
+        "generated_at": at,
+        "duration_seconds": 2.5,
+        "git": {
+            "counts": counts or {},
+            "items": items,
+        },
+        "manual": {
+            "counts": {},
+            "items": manual or [],
+        },
+    }
+
+
+def git_item(name, status, head="a" * 40):
+    return {"name": name, "status": status, "dirty": False, "local_head": head}
+
+
+def manual_item(name, version_state, version="1.0.0", latest="1.2.0", matched=True):
+    return {
+        "name": name,
+        "matched": matched,
+        "version_state": version_state,
+        "local": {"version": version},
+        "pack": {"version": latest} if matched else None,
+    }
+
+
+class LocalCleanTests(unittest.TestCase):
+    def test_clean_notes(self):
+        out = checker.clean_notes({
+            "GoodNode": "  custom fix applied  ",
+            "": "x",
+            "../bad": "x",
+            "LongNode": "x" * 900,
+            "Off": "",
+        })
+        self.assertEqual(out["GoodNode"], "custom fix applied")
+        self.assertEqual(len(out["LongNode"]), checker.LOCAL_NOTE_MAX)
+        self.assertNotIn("", out)
+        self.assertNotIn("../bad", out)
+        self.assertNotIn("Off", out)
+
+    def test_clean_ignored_and_pins(self):
+        self.assertEqual(
+            checker.clean_ignored(["A", "A", "", "a/b", 5, "B"]),
+            ["A", "5", "B"],
+        )
+        pins = checker.clean_pins({
+            "A": {"commit": "b" * 40, "at": "2026-01-01"},
+            "B": {"commit": "", "version": "1.2.3"},
+            "C": {},
+            "../D": {"commit": "x"},
+        })
+        self.assertEqual(set(pins), {"A", "B"})
+        self.assertEqual(pins["A"], {"commit": "b" * 40, "version": ""})
+        self.assertEqual(pins["B"], {"commit": "", "version": "1.2.3"})
+
+    def test_local_payload_roundtrip(self):
+        cfg = {
+            "notes": {"A": "note"},
+            "ignored": ["B"],
+            "pins": {"A": {"commit": "abc", "version": "", "at": ""}},
+        }
+        payload = server.local_payload(cfg)
+        self.assertEqual(payload["notes"], {"A": "note"})
+        self.assertEqual(payload["ignored"], ["B"])
+        self.assertEqual(payload["pins"]["A"]["commit"], "abc")
+
+
+class HistoryTests(unittest.TestCase):
+    def test_history_run_is_small(self):
+        result = make_run("2026-01-01T10:00:00+00:00", [git_item("A", "update-available")],
+                          {"update-available": 1})
+        run = checker.history_run(result)
+        self.assertEqual(run["at"], "2026-01-01T10:00:00+00:00")
+        self.assertEqual(run["git"]["A"]["status"], "update-available")
+        self.assertEqual(run["git_counts"]["update-available"], 1)
+        self.assertNotIn("path", run["git"]["A"])
+
+    def test_waiting_days_and_errors(self):
+        runs = [
+            checker.history_run(make_run(
+                "2026-01-01T10:00:00+00:00",
+                [git_item("Wait", "update-available"), git_item("Bad", "error")],
+            )),
+            checker.history_run(make_run(
+                "2026-01-03T10:00:00+00:00",
+                [git_item("Wait", "update-available"), git_item("Bad", "error")],
+            )),
+            checker.history_run(make_run(
+                "2026-01-06T10:00:00+00:00",
+                [git_item("Wait", "update-available"), git_item("Bad", "up-to-date")],
+            )),
+        ]
+        summary = checker.summarize_history({"version": 1, "runs": runs})
+        self.assertEqual(summary["total_runs"], 3)
+        wait = summary["nodes"]["Wait"]
+        self.assertEqual(wait["waiting_since"], "2026-01-01T10:00:00+00:00")
+        self.assertEqual(wait["waiting_days"], 5.0)
+        self.assertEqual(summary["nodes"]["Bad"]["error_count"], 2)
+        self.assertEqual(summary["nodes"]["Bad"]["last_error_at"], "2026-01-03T10:00:00+00:00")
+        self.assertEqual(len(summary["runs"]), 3)
+
+    def test_updated_events(self):
+        runs = [
+            checker.history_run(make_run(
+                "2026-01-01T10:00:00+00:00",
+                [git_item("A", "update-available", "a" * 40)],
+            )),
+            checker.history_run(make_run(
+                "2026-01-02T10:00:00+00:00",
+                [git_item("A", "up-to-date", "b" * 40)],
+            )),
+        ]
+        summary = checker.summarize_history({"version": 1, "runs": runs})
+        self.assertEqual(len(summary["updated"]), 1)
+        ev = summary["updated"][0]
+        self.assertEqual(ev["name"], "A")
+        self.assertEqual(ev["to"], "up-to-date")
+        self.assertEqual(ev["old_head"], "a" * 40)
+        self.assertEqual(ev["new_head"], "b" * 40)
+        self.assertEqual(summary["nodes"]["A"]["waiting_days"], 0)
+
+    def test_waiting_resets_when_update_was_applied(self):
+        runs = [
+            checker.history_run(make_run(
+                "2026-01-01T10:00:00+00:00",
+                [git_item("A", "update-available")],
+            )),
+            checker.history_run(make_run(
+                "2026-01-02T10:00:00+00:00",
+                [git_item("A", "up-to-date")],
+            )),
+            checker.history_run(make_run(
+                "2026-01-05T10:00:00+00:00",
+                [git_item("A", "update-available")],
+            )),
+        ]
+        summary = checker.summarize_history({"version": 1, "runs": runs})
+        self.assertEqual(summary["nodes"]["A"]["waiting_since"], "2026-01-05T10:00:00+00:00")
+        self.assertEqual(summary["nodes"]["A"]["waiting_days"], 0)
+
+    def test_empty_history(self):
+        summary = checker.summarize_history(None)
+        self.assertEqual(summary["total_runs"], 0)
+        self.assertEqual(summary["nodes"], {})
+        self.assertEqual(summary["runs"], [])
+
+    def test_manual_in_history_run(self):
+        result = make_run(
+            "2026-01-01T10:00:00+00:00",
+            [],
+            manual=[manual_item("ManualA", "older", "1.0.0", "1.2.0")],
+        )
+        run = checker.history_run(result)
+        self.assertEqual(run["manual"]["ManualA"], {
+            "matched": True, "version_state": "older", "version": "1.0.0", "latest": "1.2.0",
+        })
+
+    def test_manual_waiting_updated_and_changes(self):
+        runs = [
+            checker.history_run(make_run(
+                "2026-01-01T10:00:00+00:00", [],
+                manual=[
+                    manual_item("WaitManual", "older", "1.0.0", "1.2.0"),
+                    manual_item("FixManual", "older", "1.0.0", "1.2.0"),
+                    manual_item("GainMatch", "unknown", "2.0.0", "", matched=False),
+                ],
+            )),
+            checker.history_run(make_run(
+                "2026-01-04T10:00:00+00:00", [],
+                manual=[
+                    manual_item("WaitManual", "older", "1.0.0", "1.2.0"),
+                    manual_item("FixManual", "same", "1.2.0", "1.2.0"),
+                    manual_item("GainMatch", "same", "2.0.0", "2.0.0", matched=True),
+                ],
+            )),
+        ]
+        summary = checker.summarize_history({"version": 1, "runs": runs})
+        wait = summary["manual"]["WaitManual"]
+        self.assertEqual(wait["version_state"], "older")
+        self.assertEqual(wait["waiting_since"], "2026-01-01T10:00:00+00:00")
+        self.assertEqual(wait["waiting_days"], 3.0)
+        self.assertEqual(wait["version"], "1.0.0")
+        self.assertEqual(wait["latest"], "1.2.0")
+
+        updated = [u for u in summary["updated"] if u["kind"] == "manual"]
+        self.assertEqual(len(updated), 1)
+        self.assertEqual(updated[0]["name"], "FixManual")
+        self.assertEqual(updated[0]["from"], "older")
+        self.assertEqual(updated[0]["to"], "same")
+        self.assertEqual(updated[0]["old_version"], "1.0.0")
+        self.assertEqual(updated[0]["new_version"], "1.2.0")
+
+        changes = summary["manual_changes"]
+        self.assertTrue(any(c["name"] == "FixManual" and c["field"] == "version" for c in changes))
+        self.assertTrue(any(
+            c["name"] == "GainMatch" and c["field"] == "match"
+            and c["from"] == "unmatched" and c["to"] == "matched"
+            for c in changes
+        ))
+        self.assertEqual(summary["runs"][0]["manual_nodes"], 3)
+
+    def test_old_runs_without_manual_data(self):
+        runs = [
+            {"at": "2026-01-01T10:00:00+00:00", "git": {"A": {"status": "update-available"}}},
+            checker.history_run(make_run(
+                "2026-01-02T10:00:00+00:00", [git_item("A", "update-available")],
+                manual=[manual_item("M", "older")],
+            )),
+        ]
+        summary = checker.summarize_history({"version": 1, "runs": runs})
+        self.assertEqual(summary["manual"]["M"]["waiting_days"], 0)
+        self.assertEqual(summary["nodes"]["A"]["waiting_days"], 1.0)
+        self.assertEqual(summary["updated"], [])
+        self.assertEqual(summary["manual_changes"], [])
+        self.assertEqual(summary["runs"][-1]["manual_nodes"], 0)
+        self.assertEqual(summary["runs"][0]["manual_nodes"], 1)
+
+    def test_history_cap(self):
+        data = {"version": 1, "runs": [{"at": str(i), "git": {}} for i in range(checker.HISTORY_MAX_RUNS + 5)]}
+        old = checker.HISTORY
+        try:
+            target = os.path.join(ROOT, "data", "_test_history.json")
+            checker.HISTORY = target
+            for i in range(checker.HISTORY_MAX_RUNS + 5):
+                data = checker.append_history(
+                    make_run(f"2026-01-01T10:00:{i % 60:02d}+00:00", [git_item("A", "up-to-date")]),
+                    data,
+                )
+            saved = checker.load_history()
+            self.assertEqual(len(saved["runs"]), checker.HISTORY_MAX_RUNS)
+            self.assertEqual(len(data["runs"]), checker.HISTORY_MAX_RUNS)
+            os.remove(target)
+        finally:
+            checker.HISTORY = old
+            if os.path.exists(os.path.join(ROOT, "data", "_test_history.json")):
+                os.remove(os.path.join(ROOT, "data", "_test_history.json"))
+
+
+if __name__ == "__main__":
+    unittest.main()

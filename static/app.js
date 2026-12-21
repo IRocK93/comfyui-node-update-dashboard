@@ -16,6 +16,7 @@ const GIT_STATUS = {
   'update-available': { label: 'Update available', cls: 'amber' },
   'up-to-date': { label: 'Up to date', cls: 'green' },
   'local-ahead': { label: 'Local commits ahead', cls: 'blue' },
+  'pinned': { label: 'Pinned', cls: 'blue' },
   'error': { label: 'Check failed', cls: 'red' },
   'no-remote': { label: 'No remote', cls: 'grey' },
 };
@@ -29,6 +30,8 @@ const GIT_FILTERS = [
   ['no-remote', 'No remote'],
   ['registry', 'ComfyUI Manager'],
   ['dirty', 'Dirty'],
+  ['pinned', 'Pinned'],
+  ['ignored', 'Ignored'],
 ];
 
 const GIT_CHIP_HELP = {
@@ -40,6 +43,8 @@ const GIT_CHIP_HELP = {
   'no-remote': 'No origin remote is configured.',
   registry: 'The folder also matches a pack in the ComfyUI Registry cache.',
   dirty: 'The folder has uncommitted changes in tracked files.',
+  pinned: 'Nodes that you pinned to a version. Update alerts are muted while the node stays at that version.',
+  ignored: 'Nodes that you hid from the lists. They are still checked. Use this chip to see them and show them again.',
 };
 
 const MANUAL_CHIP_HELP = {
@@ -47,10 +52,13 @@ const MANUAL_CHIP_HELP = {
   matched: 'The folder matches a pack in the ComfyUI Registry cache.',
   review: 'A possible match; check the folder by hand before trusting it.',
   unmatched: 'No matching pack found in the registry cache.',
+  pinned: 'Manual folders that you pinned to a version. “Registry newer” alerts are muted while the version stays the same.',
+  ignored: 'Manual folders that you hid from the lists. Use this chip to see them and show them again.',
 };
 
 const VERSION_STATE = {
   older: ['amber', 'Registry newer'],
+  pinned: ['blue', 'Pinned'],
   same: ['green', 'Same as latest'],
   newer: ['blue', 'Local newer'],
   'local-version-unknown': ['grey', 'Local version unknown'],
@@ -69,6 +77,10 @@ const ICONS = {
   shield: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 4v4.5c0 3-2.3 5.5-5.5 6.5-3.2-1-5.5-3.5-5.5-6.5V4L8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 8.2 7.2 9.9 10.8 6.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   folder: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.2A1.7 1.7 0 0 1 3.2 2.5h3.1l1.5 1.7h5a1.7 1.7 0 0 1 1.7 1.7v6.4a1.7 1.7 0 0 1-1.7 1.7H3.2a1.7 1.7 0 0 1-1.7-1.7V4.2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   link: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 4.8 11.2a2.2 2.2 0 0 1-3.1-3.1l1.7-1.7M9.5 6.5l1.7-1.7a2.2 2.2 0 0 1 3.1 3.1l-1.7 1.7M5.4 10.6l5.2-5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  pin: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h4l-.6 3.3 2.1 2.2v1H8.6v4.3L8 14l-.6-1.2V8.5H2.5v-1l2.1-2.2L6 2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  eye: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  eyeOff: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 2.5l11 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  note: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.2h10v8.2l-3.4 3.4H3V2.2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.2 5.5h5.6M5.2 8h3.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
 };
 
 const shortRepo = (url) => String(url)
@@ -120,6 +132,16 @@ const INFO = {
     sub: 'Manual installs panel',
     body: '<p>Each row is one manual folder, compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
   },
+  'panel-history': {
+    title: 'Check history',
+    sub: 'History panel',
+    body: '<p>The dashboard keeps a short record of each check in <code>data/history.json</code> on this computer. It keeps the newest 60 checks for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Registry newer</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: registry match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
+  },
+  'panel-changes': {
+    title: 'Changes since last check',
+    sub: 'Changes panel',
+    body: '<p>Compares the two newest saved checks. It lists new and removed nodes, git status changes, registry match changes, version state changes and dirty state changes.</p><p>Open <strong>History</strong> to see more than two checks.</p>',
+  },
   'ai-assistant': {
     title: 'AI assistant',
     sub: 'Optional feature',
@@ -164,6 +186,8 @@ const state = {
   chatNode: null,
   polling: false,
   pollTimer: null,
+  local: { notes: {}, ignored: [], pins: {} },
+  history: null,
 };
 
 const comfyUrl = () => (
@@ -220,7 +244,7 @@ async function boot() {
   // Parse hash like #git or #manual, optionally with ?q=searchterm
   const hash = (location.hash || '').replace(/^#/, '');
   const [tabPart, queryPart] = hash.split('?');
-  const tab = tabPart === 'manual' ? 'manual' : (tabPart === 'changes' ? 'changes' : 'git');
+  const tab = (tabPart === 'manual' || tabPart === 'changes' || tabPart === 'history') ? tabPart : 'git';
   setTab(tab);
   const params = new URLSearchParams(queryPart || '');
   const q = params.get('q');
@@ -230,6 +254,8 @@ async function boot() {
   }
   try {
     try { state.settings = await api('/api/settings'); if (state.settings) { state.ai = state.settings.ai || null; updateAiStatus(state.ai); } } catch (err) { state.settings = null; }
+    try { state.local = (await api('/api/local')) || state.local; } catch (err) { /* ignore */ }
+    try { state.history = await api('/api/history'); } catch (err) { /* ignore */ }
     const status = await api('/api/status');
     if (status.has_data) await loadData(); else { renderAll(); setTab('git'); }
     updateProgress(status);
@@ -280,7 +306,10 @@ async function pollStatus() {
     }
     state.polling = false;
     showServerError(s.error ? 'The last check failed: ' + s.error : '');
-    if (s.has_data) await loadData();
+    if (s.has_data) {
+      await loadData();
+      try { state.history = await api('/api/history'); renderAll(); } catch (err) { /* ignore */ }
+    }
   } catch (err) {
     state.polling = false;
     state.pollTimer = setTimeout(pollStatus, 2000);
@@ -368,9 +397,12 @@ function renderAll() {
   renderManualChips();
   renderManual();
   renderChanges();
+  renderHistory();
 }
 
 function renderMeta(d) {
+  const hc = $('#tab-count-history');
+  if (hc) hc.textContent = state.history ? state.history.total_runs : '–';
   if (!d) {
     $('#meta-line').textContent = '';
     $('#tab-count-git').textContent = '–';
@@ -389,35 +421,150 @@ function renderMeta(d) {
       (ch.version_state_changes || []).length + (ch.dirty_changes || []).length;
   }
   $('#tab-count-changes').textContent = changeCount;
-  $('#meta-line').textContent = `${t.active_nodes} active nodes · ${t.manager_registry} Manager registry · ${t.git} git · ${t.manual} manual`;
+  const ignoredTotal = (state.local.ignored || []).length;
+  $('#meta-line').textContent = `${t.active_nodes} active nodes · ${t.manager_registry} Manager registry · ${t.git} git · ${t.manual} manual${ignoredTotal ? ` · ${ignoredTotal} ignored` : ''}`;
+}
+
+/* ---------- local state: notes, ignored list, pins ---------- */
+
+function isIgnored(name) { return (state.local.ignored || []).includes(name); }
+function noteFor(name) { return (state.local.notes || {})[name] || ''; }
+function pinFor(name) { return (state.local.pins || {})[name] || null; }
+
+function pinActive(name, it, kind) {
+  const p = pinFor(name);
+  if (!p) return false;
+  if (kind === 'manual') {
+    const v = (it.local && it.local.version) || 'unknown';
+    return !p.version || p.version === v;
+  }
+  return !p.commit || p.commit === (it.local_head || '');
+}
+
+function pinLabel(pin) {
+  if (!pin) return '';
+  if (pin.commit) return String(pin.commit).slice(0, 7);
+  if (pin.version) return String(pin.version);
+  return '';
+}
+
+function pinTitle(name, it, kind) {
+  const p = pinFor(name);
+  if (!p) return '';
+  const label = pinLabel(p);
+  if (pinActive(name, it, kind)) return `Pinned at ${label}. Update alerts are muted. Open the row to remove the pin.`;
+  return `Pinned at ${label}, but the local version changed. Open the row to pin again or remove the pin.`;
+}
+
+function gitEffective(it) {
+  if (pinActive(it.name, it, 'git') && it.status === 'update-available') return 'pinned';
+  return it.status;
+}
+
+function manualEffective(it) {
+  if (pinActive(it.name, it, 'manual') && it.version_state === 'older') return 'pinned';
+  return it.version_state;
+}
+
+function gitSummary() {
+  const out = { counts: {}, ignored: 0, pinned: 0, dirty: 0, total: 0, registry: 0 };
+  for (const key of Object.keys(GIT_STATUS)) out.counts[key] = 0;
+  const items = state.data ? state.data.git.items : [];
+  for (const it of items) {
+    if (isIgnored(it.name)) { out.ignored++; continue; }
+    const eff = gitEffective(it);
+    out.counts[eff] = (out.counts[eff] || 0) + 1;
+    if (pinActive(it.name, it, 'git')) out.pinned++;
+    if (it.dirty) out.dirty++;
+    if (it.registry) out.registry++;
+    out.total++;
+  }
+  return out;
+}
+
+function manualSummary() {
+  const out = { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
+  const items = state.data ? state.data.manual.items : [];
+  for (const it of items) {
+    if (isIgnored(it.name)) { out.ignored++; continue; }
+    out.total++;
+    if (it.matched) {
+      out.matched++;
+      if (it.confidence === 'review') out.review++;
+    } else {
+      out.unmatched++;
+    }
+    if (pinActive(it.name, it, 'manual')) out.pinned++;
+  }
+  return out;
+}
+
+const NOTE_MAX = 500;
+
+function noteBlock(name) {
+  const note = noteFor(name);
+  return `
+    <div class="note-block">
+      <label class="note-label">Your note for this folder
+        <textarea class="note-input" data-note-for="${esc(name)}" maxlength="${NOTE_MAX}" rows="2" placeholder="For example: custom fix applied">${esc(note)}</textarea>
+      </label>
+      <div class="note-actions">
+        <button type="button" class="btn small" data-action="save-note:${esc(name)}">Save note</button>
+        <span class="note-status" data-note-status="${esc(name)}">${note ? 'Saved in config.json on this computer. Not in Export JSON.' : 'One short note. Saved in config.json, not in Export JSON.'}</span>
+      </div>
+    </div>`;
+}
+
+function historyHints(name, kind) {
+  const parts = [];
+  const h = state.history;
+  if (!h) return parts;
+  if (kind === 'manual') {
+    const m = (h.manual || {})[name];
+    if (m && m.version_state === 'older' && m.waiting_days > 0) {
+      const versions = m.latest ? ` (local ${esc(m.version || 'unknown')} → registry ${esc(m.latest)})` : '';
+      parts.push(hint('warn', 'amber', `<strong>Waiting for a newer version:</strong> ${m.waiting_days} day${m.waiting_days === 1 ? '' : 's'} (since ${esc(fmtDate(m.waiting_since))})${versions}.`));
+    }
+    return parts;
+  }
+  if (!h.nodes) return parts;
+  const info = h.nodes[name];
+  if (!info) return parts;
+  if (info.status === 'update-available' && info.waiting_days > 0) {
+    parts.push(hint('warn', 'amber', `<strong>Waiting for this update:</strong> ${info.waiting_days} day${info.waiting_days === 1 ? '' : 's'} (since ${esc(fmtDate(info.waiting_since))}).`));
+  }
+  if (info.error_count > 0) {
+    parts.push(hint('warn', 'grey', `Remote check failed in ${info.error_count} of ${h.total_runs} saved check${h.total_runs === 1 ? '' : 's'}. Last: ${esc(fmtTime(info.last_error_at))}.`));
+  }
+  return parts;
 }
 
 function renderCards(d) {
   const el = $('#cards');
   let cards;
   if (d) {
-    const g = d.git;
-    const m = d.manual;
     const t = d.totals;
-    const gc = g.counts;
-    const mc = m.counts;
+    const gs = gitSummary();
+    const ms = manualSummary();
+    const gc = gs.counts;
     cards = [
       {
         cls: 'amber', label: 'Git updates available', value: gc['update-available'] || 0,
-        sub: `of ${t.git} git nodes`, tab: 'git', filter: 'update-available', help: 'card-git-updates',
+        sub: `of ${t.git} git nodes${gs.ignored ? ` · ${gs.ignored} ignored` : ''}${gs.pinned ? ` · ${gs.pinned} pinned` : ''}`,
+        tab: 'git', filter: 'update-available', help: 'card-git-updates',
       },
       {
         cls: 'green', label: 'Git nodes up to date', value: gc['up-to-date'] || 0,
-        sub: `${gc['local-ahead'] || 0} local ahead · ${gc['error'] || 0} failed · ${g.dirty || 0} with local changes`,
+        sub: `${gc['local-ahead'] || 0} local ahead · ${gc['error'] || 0} failed · ${gs.dirty} with local changes`,
         tab: 'git', filter: 'up-to-date', help: 'card-git-ok',
       },
       {
-        cls: 'blue', label: 'Manual installs with a registry match', value: mc.matched || 0,
-        sub: `of ${t.manual} manual folders${mc.review ? ` · ${mc.review} to review` : ''}`,
+        cls: 'blue', label: 'Manual installs with a registry match', value: ms.matched || 0,
+        sub: `of ${t.manual} manual folders${ms.review ? ` · ${ms.review} to review` : ''}${ms.ignored ? ` · ${ms.ignored} ignored` : ''}`,
         tab: 'manual', filter: 'matched', help: 'card-manual-match',
       },
       {
-        cls: 'grey', label: 'Manual installs with no registry match', value: mc.unmatched || 0,
+        cls: 'grey', label: 'Manual installs with no registry match', value: ms.unmatched || 0,
         sub: 'Manager cannot update these', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched',
       },
     ];
@@ -441,7 +588,7 @@ function renderCards(d) {
 }
 
 function setTab(tab) {
-  if (tab !== 'manual' && tab !== 'changes') tab = 'git';
+  if (tab !== 'manual' && tab !== 'changes' && tab !== 'history') tab = 'git';
   state.tab = tab;
   $$('.tab').forEach((b) => {
     const on = b.dataset.tab === state.tab;
@@ -451,11 +598,13 @@ function setTab(tab) {
   $('#panel-git').classList.toggle('hidden', state.tab !== 'git');
   $('#panel-manual').classList.toggle('hidden', state.tab !== 'manual');
   $('#panel-changes').classList.toggle('hidden', state.tab !== 'changes');
+  $('#panel-history').classList.toggle('hidden', state.tab !== 'history');
   try {
-    const hash = state.tab === 'manual' ? '#manual' : (state.tab === 'changes' ? '#changes' : '#git');
+    const hash = state.tab === 'git' ? '#git' : '#' + state.tab;
     history.replaceState(null, '', hash);
   } catch (err) { /* ignore */ }
   if (state.tab === 'changes') renderChanges();
+  if (state.tab === 'history') renderHistory();
 }
 
 function toggleExpand(key) {
@@ -470,17 +619,20 @@ function toggleExpand(key) {
 
 function renderGitChips() {
   const d = state.data;
-  const gc = d ? d.git.counts : {};
-  const total = d ? d.totals.git : 0;
-  const regCount = d ? (d.git.registry_matched || 0) : 0;
+  const gs = d ? gitSummary() : { counts: {}, ignored: 0, pinned: 0, dirty: 0, total: 0, registry: 0 };
+  const gc = gs.counts;
+  const total = d ? gs.total : 0;
+  const regCount = d ? gs.registry : 0;
   const chips = GIT_FILTERS.filter(([key]) => {
     if (key === 'no-remote') return (gc['no-remote'] || 0) > 0;
     if (key === 'registry') return regCount > 0;
+    if (key === 'pinned') return gs.pinned > 0;
+    if (key === 'ignored') return gs.ignored > 0;
     return true;
   });
-  const dirtyCount = d ? (d.git.dirty || 0) : 0;
+  if (!chips.some(([key]) => key === state.gitFilter)) state.gitFilter = 'all';
   $('#git-chips').innerHTML = chips.map(([key, label]) => {
-    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? dirtyCount : (gc[key] || 0);
+    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? gs.dirty : key === 'ignored' ? gs.ignored : key === 'pinned' ? gs.pinned : (gc[key] || 0);
     const active = state.gitFilter === key;
     return `<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(GIT_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
   }).join('');
@@ -490,13 +642,21 @@ function gitFiltered() {
   const d = state.data;
   if (!d) return [];
   const q = state.gitQuery.trim().toLowerCase();
-  const rank = { 'update-available': 0, 'error': 1, 'local-ahead': 2, 'up-to-date': 3, 'no-remote': 4 };
+  const rank = { 'update-available': 0, 'pinned': 1, 'error': 2, 'local-ahead': 3, 'up-to-date': 4, 'no-remote': 5 };
   const rows = d.git.items.filter((it) => {
-    if (state.gitFilter === 'registry') {
-      if (!it.registry) return false;
-    } else if (state.gitFilter === 'dirty') {
-      if (!it.dirty) return false;
-    } else if (state.gitFilter !== 'all' && it.status !== state.gitFilter) return false;
+    const ignored = isIgnored(it.name);
+    if (state.gitFilter === 'ignored') {
+      if (!ignored) return false;
+    } else {
+      if (ignored) return false;
+      if (state.gitFilter === 'pinned') {
+        if (!pinActive(it.name, it, 'git')) return false;
+      } else if (state.gitFilter === 'registry') {
+        if (!it.registry) return false;
+      } else if (state.gitFilter === 'dirty') {
+        if (!it.dirty) return false;
+      } else if (state.gitFilter !== 'all' && gitEffective(it) !== state.gitFilter) return false;
+    }
     if (!q) return true;
     const st = GIT_STATUS[it.status] || {};
     const reg = it.registry || {};
@@ -504,6 +664,7 @@ function gitFiltered() {
     return [
       it.name, it.remote, it.branch, it.status, st.label || '',
       pack.id, pack.name, pack.version, (reg.evidence || []).join(' '),
+      noteFor(it.name),
     ].join(' ').toLowerCase().includes(q);
   });
   if (state.gitSort === 'name') {
@@ -517,7 +678,7 @@ function gitFiltered() {
   } else if (state.gitSort === 'stars') {
     rows.sort((a, b) => ((b.registry?.pack?.github_stars) || 0) - ((a.registry?.pack?.github_stars) || 0) || a.name.localeCompare(b.name));
   } else {
-    rows.sort((a, b) => ((rank[a.status] ?? 9) - (rank[b.status] ?? 9))
+    rows.sort((a, b) => ((rank[gitEffective(a)] ?? 9) - (rank[gitEffective(b)] ?? 9))
       || ((b.dirty ? 1 : 0) - (a.dirty ? 1 : 0))
       || a.name.localeCompare(b.name));
   }
@@ -525,18 +686,22 @@ function gitFiltered() {
 }
 
 function gitRow(it) {
-  const st = GIT_STATUS[it.status] || { label: it.status, cls: 'grey' };
+  const ignored = isIgnored(it.name);
+  const eff = ignored ? it.status : gitEffective(it);
+  const st = GIT_STATUS[eff] || { label: eff, cls: 'grey' };
   const key = 'git:' + it.name;
   const open = state.expanded.has(key);
   const url = safeUrl(it.remote);
   const branch = it.detached ? '<span class="muted">detached</span>' : esc(it.branch || '–');
   const regPack = it.registry?.pack;
+  const pin = pinFor(it.name);
+  const note = noteFor(it.name);
   const row = `
-    <tr class="row ${open ? 'expanded' : ''}" data-expand="${esc(key)}">
+    <tr class="row ${open ? 'expanded' : ''} ${ignored ? 'is-ignored' : ''}" data-expand="${esc(key)}">
       <td class="mono num">${regPack ? fmtCount(regPack.downloads) : '–'}</td>
       <td class="mono num">${regPack ? fmtCount(regPack.github_stars) : '–'}</td>
       <td class="col-node">
-        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'git') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'git'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}
       </td>
       <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
       <td>${branch}</td>
@@ -552,6 +717,9 @@ function gitDetail(it) {
   const parts = [];
   const actions = [];
   const cmd = `git -C "${it.path}" pull --ff-only`;
+  const ignored = isIgnored(it.name);
+  const pin = pinFor(it.name);
+  const pinOn = pinActive(it.name, it, 'git');
 
   if (url) actions.push(tile({ icon: 'ai', title: 'Ask AI about this update', sub: shortRepo(url), action: 'ai-review:' + it.name }));
   if (it.status === 'update-available') {
@@ -567,6 +735,18 @@ function gitDetail(it) {
   actions.push(tile({ icon: 'warn', title: 'Safety scan', sub: 'AI security review', action: 'safety-review:' + it.name }));
   // Safety tools tile
   actions.push(tile({ icon: 'shield', title: 'Safety tools', sub: 'run pip-audit and bandit checks', action: 'safety-tools-run:' + it.name }));
+  // Local controls: pin and ignore. Both can be undone.
+  if (ignored) {
+    actions.push(tile({ icon: 'eye', title: 'Show this node again', sub: 'Remove it from the ignore list', action: 'unignore:' + it.name }));
+  } else {
+    if (pin && !pinOn) {
+      actions.push(tile({ icon: 'pin', title: 'Pin again at this version', sub: `Old pin: ${pinLabel(pin)}`, action: 'pin:' + it.name }));
+    } else if (!pin) {
+      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute update alerts while the folder stays at ${(it.local_head || '').slice(0, 7) || 'this commit'}`, action: 'pin:' + it.name }));
+    }
+    if (pin) actions.push(tile({ icon: 'pin', title: 'Remove pin', sub: `Pinned at ${pinLabel(pin)}`, action: 'unpin:' + it.name }));
+    actions.push(tile({ icon: 'eyeOff', title: 'Ignore this node', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
+  }
   // Row link tile
   const rowUrl = location.origin + location.pathname + '#git?q=' + encodeURIComponent(it.name);
   actions.push(tile({icon:'link', title:'Open this row', sub:'In a new tab', href: rowUrl}));
@@ -579,6 +759,15 @@ function gitDetail(it) {
     parts.push(hint('warn', 'amber', '<strong>Local changes.</strong> Save or stash uncommitted files before you pull.'));
   }
   if (it.note) parts.push(hint('warn', 'grey', esc(it.note)));
+  if (pin && !pinOn) {
+    parts.push(hint('warn', 'amber', `The pin is for ${esc(pinLabel(pin))}, but the local commit is now ${esc((it.local_head || '').slice(0, 7) || 'unknown')}. Pin again or remove the pin.`));
+  } else if (pinOn && it.status === 'update-available') {
+    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The update alert is muted. Remove the pin to see it as an update again.`));
+  }
+  if (ignored) {
+    parts.push(hint('warn', 'grey', 'This node is on your ignore list. It is hidden from the lists. Use the Show this node again tile to undo.'));
+  }
+  parts.push(...historyHints(it.name, 'git'));
 
   if (reg && reg.pack) {
     const p = reg.pack;
@@ -600,6 +789,8 @@ function gitDetail(it) {
   } else if (it.status === 'update-available' && it.detached) {
     parts.push(hint('warn', 'blue', '<strong>Detached HEAD.</strong> <code>git pull</code> does not update this folder.'));
   }
+
+  parts.push(noteBlock(it.name));
 
   parts.push(`
     <div class="detail-grid">
@@ -636,11 +827,14 @@ function renderGit() {
 
 function renderManualChips() {
   const d = state.data;
-  const mc = d ? d.manual.counts : {};
-  const total = d ? d.manual.counts.total : 0;
-  const chips = [['all', 'All', total], ['matched', 'Matched', mc.matched || 0]];
-  if (mc.review) chips.push(['review', 'To review', mc.review]);
-  chips.push(['unmatched', 'No match', mc.unmatched || 0]);
+  const ms = d ? manualSummary() : { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
+  const total = ms.total;
+  const chips = [['all', 'All', total], ['matched', 'Matched', ms.matched]];
+  if (ms.review) chips.push(['review', 'To review', ms.review]);
+  chips.push(['unmatched', 'No match', ms.unmatched]);
+  if (ms.pinned) chips.push(['pinned', 'Pinned', ms.pinned]);
+  if (ms.ignored) chips.push(['ignored', 'Ignored', ms.ignored]);
+  if (!chips.some(([key]) => key === state.manualFilter)) state.manualFilter = 'all';
   $('#manual-chips').innerHTML = chips.map(([key, label, count]) => {
     const active = state.manualFilter === key;
     return `<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(MANUAL_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
@@ -652,15 +846,24 @@ function manualFiltered() {
   if (!d) return [];
   const q = state.manualQuery.trim().toLowerCase();
   const rows = d.manual.items.filter((it) => {
-    if (state.manualFilter === 'matched' && !it.matched) return false;
-    if (state.manualFilter === 'unmatched' && it.matched) return false;
-    if (state.manualFilter === 'review' && !(it.matched && it.confidence === 'review')) return false;
+    const ignored = isIgnored(it.name);
+    if (state.manualFilter === 'ignored') {
+      if (!ignored) return false;
+    } else {
+      if (ignored) return false;
+      if (state.manualFilter === 'pinned') {
+        if (!pinActive(it.name, it, 'manual')) return false;
+      } else if (state.manualFilter === 'matched' && !it.matched) return false;
+      else if (state.manualFilter === 'unmatched' && it.matched) return false;
+      else if (state.manualFilter === 'review' && !(it.matched && it.confidence === 'review')) return false;
+    }
     if (!q) return true;
     const pack = it.pack || {};
     return [
       it.name, pack.id, pack.name, pack.version,
       (it.evidence || []).join(' '),
       it.local && it.local.project_name,
+      noteFor(it.name),
     ].join(' ').toLowerCase().includes(q);
   });
   const rankMatch = (it) => (it.matched ? (it.confidence === 'high' ? 0 : 1) : 2);
@@ -687,6 +890,9 @@ function manualRow(it) {
   const key = 'manual:' + it.name;
   const open = state.expanded.has(key);
   const pack = it.pack;
+  const ignored = isIgnored(it.name);
+  const pin = pinFor(it.name);
+  const note = noteFor(it.name);
   let badge;
   if (!it.matched) badge = '<span class="badge grey">No match</span>';
   else if (it.confidence === 'review') badge = '<span class="badge amber">Possible match</span>';
@@ -696,15 +902,15 @@ function manualRow(it) {
   const evidence = it.evidence && it.evidence.length
     ? it.evidence[0]
     : (it.matched ? '' : 'No pack in the registry cache has this name or repository.');
-  const v = VERSION_STATE[it.version_state];
+  const v = VERSION_STATE[ignored ? it.version_state : manualEffective(it)];
   const versionBadge = (pack && v) ? `<span class="badge ${v[0]}">${esc(v[1])}</span>` : '<span class="muted">–</span>';
 
   const row = `
-    <tr class="row ${open ? 'expanded' : ''}" data-expand="${esc(key)}">
+    <tr class="row ${open ? 'expanded' : ''} ${ignored ? 'is-ignored' : ''}" data-expand="${esc(key)}">
       <td class="mono num">${pack ? fmtCount(pack.downloads) : '–'}</td>
       <td class="mono num">${pack ? fmtCount(pack.github_stars) : '–'}</td>
       <td class="col-node">
-        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'manual') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'manual'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}
       </td>
       <td>${badge}</td>
       <td>${pack ? `<div class="pack-name">${esc(pack.name || pack.id)}</div><div class="pack-id mono">${esc(pack.id)}</div>` : '<span class="muted">–</span>'}</td>
@@ -721,6 +927,9 @@ function manualDetail(it) {
   const pack = it.pack;
   const local = it.local || {};
   const mgr = it.manager_label || {};
+  const ignored = isIgnored(it.name);
+  const pin = pinFor(it.name);
+  const pinOn = pinActive(it.name, it, 'manual');
   const parts = [];
   const actions = [];
   const repoUrl = pack ? safeUrl(pack.repository) : '';
@@ -732,12 +941,32 @@ function manualDetail(it) {
       actions.push(tile({ icon: 'comfy', title: 'Install in ComfyUI', sub: 'Manager → Custom Nodes → Install', href: comfyUrl() || undefined }));
     }
   }
+  // Local controls: pin and ignore. Both can be undone.
+  if (ignored) {
+    actions.push(tile({ icon: 'eye', title: 'Show this folder again', sub: 'Remove it from the ignore list', action: 'unignore:' + it.name }));
+  } else {
+    if (pin && !pinOn) {
+      actions.push(tile({ icon: 'pin', title: 'Pin again at this version', sub: `Old pin: ${pinLabel(pin)}`, action: 'pin:' + it.name }));
+    } else if (!pin) {
+      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute “Registry newer” alerts while the folder stays at ${esc((local.version || 'unknown'))}`, action: 'pin:' + it.name }));
+    }
+    if (pin) actions.push(tile({ icon: 'pin', title: 'Remove pin', sub: `Pinned at ${pinLabel(pin)}`, action: 'unpin:' + it.name }));
+    actions.push(tile({ icon: 'eyeOff', title: 'Ignore this folder', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
+  }
   // Row link tile
   const rowUrlM = location.origin + location.pathname + '#manual?q=' + encodeURIComponent(it.name);
   actions.push(tile({icon:'copy', title:'Open this row', sub:'In a new tab', href: rowUrlM}));
   if (actions.length) parts.push(`<div class="actions">${actions.join('')}</div>`);
 
-  const v = VERSION_STATE[it.version_state];
+  const v = VERSION_STATE[ignored ? it.version_state : manualEffective(it)];
+  if (pin && !pinOn) {
+    parts.push(hint('warn', 'amber', `The pin is for ${esc(pinLabel(pin))}, but the local version is now ${esc((local.version || 'unknown'))}. Pin again or remove the pin.`));
+  } else if (pinOn && it.version_state === 'older') {
+    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The “Registry newer” alert is muted. Remove the pin to see it again.`));
+  }
+  if (ignored) {
+    parts.push(hint('warn', 'grey', 'This folder is on your ignore list. It is hidden from the lists. Use the Show this folder again tile to undo.'));
+  }
   if (!it.matched) {
     parts.push(`<div class="callout grey"><strong>No registry pack found.</strong> ComfyUI Manager cannot update this folder. Update it by hand from its source.</div>`);
   } else if (it.confidence === 'review') {
@@ -755,6 +984,9 @@ function manualDetail(it) {
   const mgrText = mgr.install_method
     ? `<code>${esc(mgr.install_method)}</code> / version <code>${esc(mgr.version || 'unknown')}</code>`
     : 'not in the latest Manager snapshot';
+  parts.push(noteBlock(it.name));
+  parts.push(...historyHints(it.name, 'manual'));
+
   parts.push(`
     <div class="detail-grid">
       <div><span class="k">Path</span><button class="link-btn" type="button" data-action="open-folder:${esc(it.path)}"><code>${esc(it.path)}</code></button></div>
@@ -833,7 +1065,189 @@ function renderChanges() {
 }
 
 
+/* ---------- check history ---------- */
+
+function historyStateLabel(value) {
+  const known = VERSION_STATE[value];
+  return known ? known[1] : (value || 'unknown');
+}
+
+function historyDays(n) {
+  return n.waiting_days ? `${n.waiting_days} day${n.waiting_days === 1 ? '' : 's'}` : 'less than a day';
+}
+
+function renderHistory() {
+  const body = $('#history-body');
+  if (!body) return;
+  const h = state.history;
+  if (!h || !h.total_runs) {
+    body.innerHTML = '<p class="muted">No check history yet. Click “Refresh checks” to save the first record.</p>';
+    return;
+  }
+  const parts = [];
+  parts.push(`<p class="changes-note">Saved ${h.total_runs} check${h.total_runs === 1 ? '' : 's'} in <code>data/history.json</code> on this computer (last 60 kept, git nodes and manual folders). History is not included in Export JSON.</p>`);
+
+  const runs = h.runs || [];
+  if (runs.length) {
+    parts.push(`<div class="changes-section"><h3>Recent checks <span class="chip-count">${runs.length}</span></h3>
+      <div class="table-wrap"><table class="data-table history-table"><thead><tr><th>Check time</th><th class="h-num">Took</th><th class="h-num">Git updates</th><th class="h-num">Failed checks</th><th class="h-num">Git nodes</th><th class="h-num">Manual folders</th></tr></thead><tbody>${runs.map((r) => {
+        const gc = r.git_counts || {};
+        const took = (r.duration_seconds === null || r.duration_seconds === undefined) ? '–' : `${r.duration_seconds}s`;
+        return `<tr><td class="nowrap">${esc(fmtTime(r.at))}</td><td class="mono h-num">${esc(took)}</td><td class="mono h-num">${esc(gc['update-available'] ?? 0)}</td><td class="mono h-num">${esc(gc.error ?? 0)}</td><td class="mono h-num">${esc(r.nodes ?? 0)}</td><td class="mono h-num">${esc(r.manual_nodes ?? 0)}</td></tr>`;
+      }).join('')}</tbody></table></div></div>`);
+  }
+
+  const gitNodes = Object.values(h.nodes || {});
+  const manualNodes = Object.values(h.manual || {});
+  const waiting = [];
+  for (const n of gitNodes) {
+    if (n.status === 'update-available') waiting.push({ name: n.name, kind: 'git', waiting_days: n.waiting_days, waiting_since: n.waiting_since });
+  }
+  for (const m of manualNodes) {
+    if (m.version_state === 'older') {
+      waiting.push({
+        name: m.name, kind: 'manual', waiting_days: m.waiting_days, waiting_since: m.waiting_since,
+        version: m.version, latest: m.latest,
+      });
+    }
+  }
+  waiting.sort((a, b) => (b.waiting_days || 0) - (a.waiting_days || 0) || a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
+  if (waiting.length) {
+    parts.push(`<div class="changes-section"><h3>Waiting updates <span class="chip-count">${waiting.length}</span></h3><ul class="changes-list">${waiting.map((n) => {
+      const since = n.waiting_since ? ` (since ${esc(fmtDate(n.waiting_since))})` : '';
+      if (n.kind === 'manual') {
+        return `<li><strong>${esc(n.name)}</strong> (manual folder): registry newer, local <code>${esc(n.version || 'unknown')}</code> → registry <code>${esc(n.latest || 'unknown')}</code> · waiting ${esc(historyDays(n))}${since}</li>`;
+      }
+      return `<li><strong>${esc(n.name)}</strong> (git node): waiting ${esc(historyDays(n))}${since}</li>`;
+    }).join('')}</ul></div>`);
+  } else {
+    parts.push('<div class="changes-section"><h3>Waiting updates</h3><p class="muted">No git update or newer manual version is waiting in the latest check.</p></div>');
+  }
+
+  const updated = h.updated || [];
+  if (updated.length) {
+    parts.push(`<div class="changes-section"><h3>Recently updated <span class="chip-count">${updated.length}</span></h3><ul class="changes-list">${updated.slice(0, 20).map((u) => {
+      if (u.kind === 'manual') {
+        const detail = `local <code>${esc(u.old_version || 'unknown')}</code> → <code>${esc(u.new_version || 'unknown')}</code>${u.latest ? `, registry <code>${esc(u.latest)}</code>` : ''}`;
+        return `<li><strong>${esc(u.name)}</strong> (manual folder): ${esc(historyStateLabel(u.from))} → ${esc(historyStateLabel(u.to))} at ${esc(fmtTime(u.at))} (${detail})</li>`;
+      }
+      const heads = (u.old_head && u.new_head && u.old_head !== u.new_head)
+        ? ` (<code>${esc(u.old_head.slice(0, 7))}</code> → <code>${esc(u.new_head.slice(0, 7))}</code>)` : '';
+      const toLabel = (GIT_STATUS[u.to] || {}).label || u.to;
+      return `<li><strong>${esc(u.name)}</strong> (git node): Update available → ${esc(toLabel)} at ${esc(fmtTime(u.at))}${heads}</li>`;
+    }).join('')}</ul></div>`);
+  } else {
+    parts.push('<div class="changes-section"><h3>Recently updated</h3><p class="muted">No git node or manual folder moved to a newer version in the saved checks.</p></div>');
+  }
+
+  const mchanges = h.manual_changes || [];
+  if (mchanges.length) {
+    parts.push(`<div class="changes-section"><h3>Manual install changes <span class="chip-count">${mchanges.length}</span></h3><ul class="changes-list">${mchanges.slice(0, 30).map((c) => {
+      if (c.field === 'match') {
+        const from = c.from === 'matched' ? 'registry match' : 'no registry match';
+        const to = c.to === 'matched' ? 'registry match' : 'no registry match';
+        return `<li><strong>${esc(c.name)}</strong>: ${esc(from)} → ${esc(to)} at ${esc(fmtTime(c.at))}</li>`;
+      }
+      const versions = `local <code>${esc(c.old_version || 'unknown')}</code> → <code>${esc(c.new_version || 'unknown')}</code>`;
+      const reg = (c.old_latest || c.new_latest)
+        ? `, registry <code>${esc(c.old_latest || 'unknown')}</code> → <code>${esc(c.new_latest || 'unknown')}</code>` : '';
+      return `<li><strong>${esc(c.name)}</strong>: ${esc(historyStateLabel(c.from))} → ${esc(historyStateLabel(c.to))} at ${esc(fmtTime(c.at))} (${versions}${reg})</li>`;
+    }).join('')}</ul></div>`);
+  } else {
+    parts.push('<div class="changes-section"><h3>Manual install changes</h3><p class="muted">No registry match or version state change for manual folders in the saved checks.</p></div>');
+  }
+
+  const failing = gitNodes.filter((n) => n.error_count > 0)
+    .sort((a, b) => b.error_count - a.error_count || a.name.localeCompare(b.name));
+  if (failing.length) {
+    parts.push(`<div class="changes-section"><h3>Nodes with failed checks <span class="chip-count">${failing.length}</span></h3><ul class="changes-list">${failing.map((n) => {
+      const last = n.last_error_at ? ` · last ${esc(fmtTime(n.last_error_at))}` : '';
+      return `<li><strong>${esc(n.name)}</strong>: failed in ${n.error_count} of ${h.total_runs} saved check${h.total_runs === 1 ? '' : 's'}${last}</li>`;
+    }).join('')}</ul></div>`);
+  } else {
+    parts.push('<div class="changes-section"><h3>Nodes with failed checks</h3><p class="muted">No failed remote check in the saved history.</p></div>');
+  }
+  body.innerHTML = parts.join('');
+}
+
 /* ---------- actions ---------- */
+
+async function saveLocal(patch) {
+  const r = await api('/api/local', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  state.local = r || state.local;
+  renderAll();
+}
+
+function findNode(name) {
+  const d = state.data;
+  if (!d) return null;
+  const git = d.git.items.find((it) => it.name === name);
+  if (git) return { kind: 'git', it: git };
+  const manual = d.manual.items.find((it) => it.name === name);
+  if (manual) return { kind: 'manual', it: manual };
+  return null;
+}
+
+async function setIgnored(name, on) {
+  const list = (state.local.ignored || []).filter((n) => n !== name);
+  if (on) list.push(name);
+  try {
+    await saveLocal({ ignored: list });
+  } catch (err) {
+    alert('Could not save the ignore list: ' + (err.message || err));
+  }
+}
+
+async function pinNode(name) {
+  const found = findNode(name);
+  if (!found) return;
+  const pins = { ...(state.local.pins || {}) };
+  if (found.kind === 'git') {
+    const commit = found.it.local_head || '';
+    if (!commit) {
+      alert('This node has no local commit to pin.');
+      return;
+    }
+    pins[name] = { commit, version: '' };
+  } else {
+    const version = (found.it.local && found.it.local.version) || 'unknown';
+    pins[name] = { commit: '', version };
+  }
+  try {
+    await saveLocal({ pins });
+  } catch (err) {
+    alert('Could not save the pin: ' + (err.message || err));
+  }
+}
+
+async function unpinNode(name) {
+  const pins = { ...(state.local.pins || {}) };
+  delete pins[name];
+  try {
+    await saveLocal({ pins });
+  } catch (err) {
+    alert('Could not remove the pin: ' + (err.message || err));
+  }
+}
+
+async function saveNote(name, btn) {
+  const box = btn && btn.closest('.detail-inner');
+  const ta = box ? box.querySelector('[data-note-for]') : null;
+  const status = box ? box.querySelector('[data-note-status]') : null;
+  const text = ta ? ta.value.trim().slice(0, NOTE_MAX) : '';
+  const notes = { ...(state.local.notes || {}) };
+  if (text) notes[name] = text;
+  else delete notes[name];
+  try {
+    await saveLocal({ notes });
+  } catch (err) {
+    if (status) status.textContent = 'Could not save: ' + (err.message || err);
+  }
+}
 
 async function openFolder(path) {
   try {
@@ -1855,6 +2269,16 @@ function bindEvents() {
           runSafetyReview(action.slice('safety-review:'.length), actionBtn);
         } else if (action.startsWith('safety-tools-run:')) {
           runSafetyTools(action.slice('safety-tools-run:'.length), actionBtn);
+        } else if (action.startsWith('ignore:')) {
+          setIgnored(action.slice('ignore:'.length), true);
+        } else if (action.startsWith('unignore:')) {
+          setIgnored(action.slice('unignore:'.length), false);
+        } else if (action.startsWith('pin:')) {
+          pinNode(action.slice('pin:'.length));
+        } else if (action.startsWith('unpin:')) {
+          unpinNode(action.slice('unpin:'.length));
+        } else if (action.startsWith('save-note:')) {
+          saveNote(action.slice('save-note:'.length), actionBtn);
         }
         return;
       }

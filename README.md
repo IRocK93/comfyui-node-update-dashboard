@@ -125,16 +125,18 @@ node-updates/
 ├─ LICENSE              MIT license
 ├─ checker.py           Scan, git checks, registry matching, writes data/latest.json
 ├─ server.py            Local HTTP server, background refresh runner, settings API
-├─ config.json          Saved settings (created by Settings; optional)
+├─ config.json          Saved settings, local notes, ignore list and pins (created by the app; optional)
 ├─ start-dashboard.bat  Windows launcher: starts the server and opens the page
 ├─ static/
 │  ├─ index.html        Dashboard page
 │  ├─ style.css         Dashboard styles (dark theme, responsive)
 │  └─ app.js            Filters, search, sort, expand rows, copy, export, polling
 ├─ tests/
-│  └─ test_review_rules.py  Stdlib tests for review and safety rules
+│  ├─ test_review_rules.py  Stdlib tests for review and safety rules
+│  └─ test_local_history.py Stdlib tests for notes, ignore/pin lists and history
 └─ data/
-   └─ latest.json       Latest check result (generated; safe to delete)
+   ├─ latest.json       Latest check result (generated; safe to delete)
+   └─ history.json      Short check history, last 60 checks (generated; safe to delete)
 ```
 
 The project has no build step. Edit a file, then restart the server if you
@@ -404,6 +406,9 @@ The server is a standard `ThreadingHTTPServer`. All responses are
 | `GET` | `/api/settings/detect` | Auto-detect (read-only): `settings`, valid ComfyUI folders found (`candidates`), the best `data_dir`, and the first ComfyUI port that answers (0 if none) |
 | `POST` | `/api/settings` | Save `{data_dir, port, comfyui_port}` to `config.json`. Validates the folder (`custom_nodes` must exist) and the ports. Returns `400` with `error` on a bad value; else `{saved, data_changed, restart_required, settings}` |
 | `POST` | `/api/settings/validate` | Light validation of a folder path: returns whether `custom_nodes` exists and whether the Manager registry cache is present. Does not start a full check |
+| `GET` | `/api/local` | Local-only data from `config.json`: `notes` (folder -> short note), `ignored` (folder names) and `pins` (folder -> `{commit, version}`). Not part of `data/latest.json` or Export JSON |
+| `POST` | `/api/local` | Save any of `{notes, ignored, pins}` to `config.json`. Returns the saved local data |
+| `GET` | `/api/history` | Summary of `data/history.json`: `total_runs`, `nodes` (waiting time and error count per git node), `manual` (waiting time and version state per manual folder), `updated` (git nodes and manual folders that moved to a newer version), `manual_changes` (registry match and version state changes for manual folders) and `runs` (newest 10 checks). Not part of Export JSON |
 | `POST` | `/api/ai/review` | Review one node update with the configured AI model. Body: `{"name": "<node>"}`. Returns the checked review, the raw reply, the git context, `facts` (system facts for the UI), `parsed_ok`, and `model_input.messages` (the exact system and user messages sent to the model) |
 | `POST` | `/api/ai/chat` | Send chat messages through the backend. Body: `{"messages": [...], "node": "<optional node>"}` |
 | `POST` | `/api/safety/start` | Start a basic safety scan for one node. Returns `{"job": "<id>"}` |
@@ -473,9 +478,26 @@ leaves the previous `data/latest.json` in place and reports `error`.
 - **Possible match help**: a manual row with a possible match shows how to
   verify it (compare the folder's `pyproject.toml` project name and repository
   URL with the registry pack).
+- **Notes, ignore and pin (local only):** each open row has a short note box,
+  **Pin** and **Ignore** tiles. A note shows a **note** badge on the row. An
+  ignored folder is hidden from the lists; the **Ignored** chip shows ignored
+  folders so you can bring them back. A pin mutes the update alert while the
+  folder stays at the same local commit (git) or local version (manual); the
+  **Pinned** chip lists all pins so you can remove them. A pin stops when the
+  folder version changes. All of these are saved in `config.json` on this
+  computer and are not part of Export JSON.
+- **History** tab: every check adds a small record to `data/history.json`
+  (newest 60 kept). It covers git nodes and manual folders. The tab shows
+  recent checks, how long a git update or a newer manual version has been
+  waiting, git nodes that moved from update available to up to date, manual
+  folders that moved from registry newer to same or local newer, registry match
+  and version state changes for manual folders, and how often each git node
+  failed its remote check. History is not part of Export JSON. Open git rows
+  also show a waiting hint and an error count; open manual rows show a waiting
+  hint for a newer registry version.
 - **Export JSON** downloads the current result.
 - Notes section at the bottom explains every status and the limits.
-- Tab is reflected in the URL hash (`#git`, `#manual`).
+- Tab is reflected in the URL hash (`#git`, `#manual`, `#changes`, `#history`).
 - No external fonts, scripts, images or network calls from the page.
 
 ## Limits and known behaviour
@@ -498,7 +520,15 @@ leaves the previous `data/latest.json` in place and reports `error`.
 - The checker runs on Windows paths by default but uses `os.path`, so it
   works with `COMFYUI_DATA_DIR` on other systems too.
 - The server has no authentication and should stay on `127.0.0.1`.
-- There is no history database; each refresh overwrites `data/latest.json`.
+- History is a short local record only (`data/history.json`, last 60 checks,
+  git nodes and manual folders). It is not a database and it is not exported.
+- Old history records made before manual folders were added have no manual
+  data. Manual waiting times and changes start from the first check after the
+  update that includes them.
+- Ignore, pin and notes are local preferences. Ignored nodes are still checked,
+  and the `data/latest.json` content does not change.
+- A pin is matched to the local commit (git) or local version (manual). After
+  an update, the pin is stale and the row asks you to pin again or remove it.
 - The safety scan is basic. It is a text-pattern search plus an OSV.dev lookup,
   not a security audit. It cannot prove that a node is safe.
 - AI review and safety feedback can be wrong. The server removes claims that
@@ -617,8 +647,8 @@ Before you share or publish this project:
 
 - Keep `config.json` local. It can contain an API key and your folder paths.
   It is listed in `.gitignore`.
-- Keep `data/latest.json` and `data/latest.prev.json` local. They contain your
-  folder paths and node list. Both are listed in `.gitignore`.
+- Keep `data/latest.json`, `data/latest.prev.json` and `data/history.json` local.
+  They contain your folder paths and node list. All are listed in `.gitignore`.
 - Do not publish `__pycache__/` or `*.pyc` files.
 - The default data folder is `Documents/ComfyUI` under your home folder. If
   your ComfyUI folder is different, set it in Settings or with

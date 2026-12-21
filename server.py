@@ -190,6 +190,15 @@ def candidate_dirs(current):
     return [p for p in bases if p]
 
 
+def local_payload(cfg):
+    """Local-only data: per-node notes, ignored list and pins. Never exported."""
+    return {
+        "notes": checker.clean_notes(cfg.get("notes")),
+        "ignored": checker.clean_ignored(cfg.get("ignored")),
+        "pins": checker.clean_pins(cfg.get("pins")),
+    }
+
+
 def settings_payload():
     cfg = checker.load_config()
     eff = effective_data_dir(cfg)
@@ -1118,6 +1127,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(settings_payload())
         elif path == "/api/settings/detect":
             self.send_json(detect_payload())
+        elif path == "/api/local":
+            cfg = checker.load_config()
+            self.send_json(local_payload(cfg))
+        elif path == "/api/history":
+            self.send_json(checker.summarize_history(checker.load_history()))
         elif path == "/api/safety/status":
             cleanup_jobs(SAFETY_JOBS)
             from urllib.parse import parse_qs, urlparse
@@ -1183,6 +1197,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(snap, status=202 if started else 200)
         elif path == "/api/settings":
             self.save_settings()
+        elif path == "/api/local":
+            self.save_local()
         elif path == "/api/settings/validate":
             body = self.read_json_body()
             if not isinstance(body, dict):
@@ -1545,6 +1561,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"reply": content})
         else:
             self.send_error(404, "Not found")
+
+    def save_local(self):
+        # Notes for many folders can be larger than the default 10 KB limit.
+        body = self.read_json_body(max_length=1_000_000)
+        if not isinstance(body, dict):
+            self.send_json({"error": "Bad request body."}, status=400)
+            return
+        cfg = checker.load_config()
+        if "notes" in body:
+            cfg["notes"] = checker.clean_notes(body.get("notes"))
+        if "ignored" in body:
+            cfg["ignored"] = checker.clean_ignored(body.get("ignored"))
+        if "pins" in body:
+            cfg["pins"] = checker.clean_pins(body.get("pins"))
+        checker.save_config(cfg)
+        self.send_json(local_payload(cfg))
 
     def save_settings(self):
         body = self.read_json_body()
