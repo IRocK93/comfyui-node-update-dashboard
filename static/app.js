@@ -3,6 +3,16 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+let APP_VERSION = '';
+
+function setAppVersion(version) {
+  APP_VERSION = String(version || '').trim();
+  const el = $('#app-version');
+  if (!el) return;
+  el.textContent = APP_VERSION ? `v${APP_VERSION}` : '';
+  el.title = APP_VERSION ? `Dashboard version ${APP_VERSION}` : 'Dashboard version';
+}
+
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[ch]));
@@ -321,6 +331,7 @@ async function pollStatus() {
 }
 
 function updateProgress(s) {
+  if (s && s.version) setAppVersion(s.version);
   const wrap = $('#progress-wrap');
   const bar = $('#progress-bar');
   const track = $('#progress-track');

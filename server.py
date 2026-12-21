@@ -1122,6 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/status":
             snap = run_snapshot()
             snap["has_data"] = has_data()
+            snap["version"] = checker.APP_VERSION
             self.send_json(snap)
         elif path == "/api/settings":
             self.send_json(settings_payload())
