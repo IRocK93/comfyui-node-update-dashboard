@@ -910,3 +910,8 @@ button.action-tile:active { transform: translateY(1px); }
 .mini-badge.off { color: #b5c0d0; background: var(--grey-bg); border: 1px solid rgba(154, 167, 186, 0.25); }
 tr.is-ignored { opacity: 0.62; }
 .history-table .h-num { text-align: right; white-space: nowrap; }
+/* The Pinned filter chip stands out when pins exist. */
+.chip.pinned-chip.has-items { background: var(--amber-bg); border-color: rgba(229, 165, 15, 0.6); color: #ffd27a; }
+.chip.pinned-chip.has-items:hover { border-color: var(--amber); color: #ffe2a8; }
+.chip.pinned-chip.has-items.active { background: rgba(229, 165, 15, 0.28); border-color: var(--amber); color: #ffe2a8; }
+.chip.pinned-chip.has-items .chip-count { opacity: 1; }

@@ -254,7 +254,7 @@ async function boot() {
   }
   try {
     try { state.settings = await api('/api/settings'); if (state.settings) { state.ai = state.settings.ai || null; updateAiStatus(state.ai); } } catch (err) { state.settings = null; }
-    try { state.local = (await api('/api/local')) || state.local; } catch (err) { /* ignore */ }
+    await refreshLocal();
     try { state.history = await api('/api/history'); } catch (err) { /* ignore */ }
     const status = await api('/api/status');
     if (status.has_data) await loadData(); else { renderAll(); setTab('git'); }
@@ -282,6 +282,8 @@ async function startRefresh() {
   btn.textContent = 'Checking…';
   showServerError('');
   try {
+    // Let a pending ignore/pin/note save reach config.json first.
+    await localSaveChain;
     const s = await api('/api/refresh', { method: 'POST' });
     updateProgress(s);
     pollStatus();
@@ -308,7 +310,9 @@ async function pollStatus() {
     showServerError(s.error ? 'The last check failed: ' + s.error : '');
     if (s.has_data) {
       await loadData();
-      try { state.history = await api('/api/history'); renderAll(); } catch (err) { /* ignore */ }
+      await refreshLocal();
+      try { state.history = await api('/api/history'); } catch (err) { /* ignore */ }
+      renderAll();
     }
   } catch (err) {
     state.polling = false;
@@ -427,6 +431,10 @@ function renderMeta(d) {
 
 /* ---------- local state: notes, ignored list, pins ---------- */
 
+async function refreshLocal() {
+  try { state.local = (await api('/api/local')) || state.local; } catch (err) { /* ignore */ }
+}
+
 function isIgnored(name) { return (state.local.ignored || []).includes(name); }
 function noteFor(name) { return (state.local.notes || {})[name] || ''; }
 function pinFor(name) { return (state.local.pins || {})[name] || null; }
@@ -462,7 +470,7 @@ function gitEffective(it) {
 }
 
 function manualEffective(it) {
-  if (pinActive(it.name, it, 'manual') && it.version_state === 'older') return 'pinned';
+  if (pinActive(it.name, it, 'manual')) return 'pinned';
   return it.version_state;
 }
 
@@ -634,7 +642,10 @@ function renderGitChips() {
   $('#git-chips').innerHTML = chips.map(([key, label]) => {
     const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? gs.dirty : key === 'ignored' ? gs.ignored : key === 'pinned' ? gs.pinned : (gc[key] || 0);
     const active = state.gitFilter === key;
-    return `<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(GIT_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
+    const cls = ['chip'];
+    if (active) cls.push('active');
+    if (key === 'pinned' && count > 0) cls.push('pinned-chip', 'has-items');
+    return `<button type="button" class="${cls.join(' ')}" data-filter="${key}" aria-pressed="${active}" title="${esc(GIT_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
   }).join('');
 }
 
@@ -837,7 +848,10 @@ function renderManualChips() {
   if (!chips.some(([key]) => key === state.manualFilter)) state.manualFilter = 'all';
   $('#manual-chips').innerHTML = chips.map(([key, label, count]) => {
     const active = state.manualFilter === key;
-    return `<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(MANUAL_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
+    const cls = ['chip'];
+    if (active) cls.push('active');
+    if (key === 'pinned' && count > 0) cls.push('pinned-chip', 'has-items');
+    return `<button type="button" class="${cls.join(' ')}" data-filter="${key}" aria-pressed="${active}" title="${esc(MANUAL_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
   }).join('');
 }
 
@@ -903,7 +917,7 @@ function manualRow(it) {
     ? it.evidence[0]
     : (it.matched ? '' : 'No pack in the registry cache has this name or repository.');
   const v = VERSION_STATE[ignored ? it.version_state : manualEffective(it)];
-  const versionBadge = (pack && v) ? `<span class="badge ${v[0]}">${esc(v[1])}</span>` : '<span class="muted">–</span>';
+  const versionBadge = v ? `<span class="badge ${v[0]}">${esc(v[1])}</span>` : '<span class="muted">–</span>';
 
   const row = `
     <tr class="row ${open ? 'expanded' : ''} ${ignored ? 'is-ignored' : ''}" data-expand="${esc(key)}">
@@ -963,6 +977,8 @@ function manualDetail(it) {
     parts.push(hint('warn', 'amber', `The pin is for ${esc(pinLabel(pin))}, but the local version is now ${esc((local.version || 'unknown'))}. Pin again or remove the pin.`));
   } else if (pinOn && it.version_state === 'older') {
     parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The “Registry newer” alert is muted. Remove the pin to see it again.`));
+  } else if (pinOn) {
+    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. Remove the pin to clear this status.`));
   }
   if (ignored) {
     parts.push(hint('warn', 'grey', 'This folder is on your ignore list. It is hidden from the lists. Use the Show this folder again tile to undo.'));
@@ -1172,14 +1188,27 @@ function renderHistory() {
 
 /* ---------- actions ---------- */
 
-async function saveLocal(patch) {
-  const r = await api('/api/local', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
+let localSaveChain = Promise.resolve();
+
+function updateLocal(mutate) {
+  const run = localSaveChain.then(async () => {
+    const draft = {
+      notes: { ...(state.local.notes || {}) },
+      ignored: [...(state.local.ignored || [])],
+      pins: { ...(state.local.pins || {}) },
+    };
+    const patch = mutate(draft);
+    if (!patch) return;
+    const r = await api('/api/local', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    state.local = r || state.local;
+    renderAll();
   });
-  state.local = r || state.local;
-  renderAll();
+  localSaveChain = run.catch(() => {});
+  return run;
 }
 
 function findNode(name) {
@@ -1192,61 +1221,60 @@ function findNode(name) {
   return null;
 }
 
-async function setIgnored(name, on) {
-  const list = (state.local.ignored || []).filter((n) => n !== name);
-  if (on) list.push(name);
-  try {
-    await saveLocal({ ignored: list });
-  } catch (err) {
+function setIgnored(name, on) {
+  return updateLocal((draft) => {
+    draft.ignored = draft.ignored.filter((n) => n !== name);
+    if (on) draft.ignored.push(name);
+    return { ignored: draft.ignored };
+  }).catch((err) => {
     alert('Could not save the ignore list: ' + (err.message || err));
-  }
+  });
 }
 
-async function pinNode(name) {
+function pinNode(name) {
   const found = findNode(name);
-  if (!found) return;
-  const pins = { ...(state.local.pins || {}) };
+  if (!found) return Promise.resolve();
+  let pin;
   if (found.kind === 'git') {
     const commit = found.it.local_head || '';
     if (!commit) {
       alert('This node has no local commit to pin.');
-      return;
+      return Promise.resolve();
     }
-    pins[name] = { commit, version: '' };
+    pin = { commit, version: '' };
   } else {
     const version = (found.it.local && found.it.local.version) || 'unknown';
-    pins[name] = { commit: '', version };
+    pin = { commit: '', version };
   }
-  try {
-    await saveLocal({ pins });
-  } catch (err) {
+  return updateLocal((draft) => {
+    draft.pins[name] = pin;
+    return { pins: draft.pins };
+  }).catch((err) => {
     alert('Could not save the pin: ' + (err.message || err));
-  }
+  });
 }
 
-async function unpinNode(name) {
-  const pins = { ...(state.local.pins || {}) };
-  delete pins[name];
-  try {
-    await saveLocal({ pins });
-  } catch (err) {
+function unpinNode(name) {
+  return updateLocal((draft) => {
+    delete draft.pins[name];
+    return { pins: draft.pins };
+  }).catch((err) => {
     alert('Could not remove the pin: ' + (err.message || err));
-  }
+  });
 }
 
-async function saveNote(name, btn) {
+function saveNote(name, btn) {
   const box = btn && btn.closest('.detail-inner');
   const ta = box ? box.querySelector('[data-note-for]') : null;
   const status = box ? box.querySelector('[data-note-status]') : null;
   const text = ta ? ta.value.trim().slice(0, NOTE_MAX) : '';
-  const notes = { ...(state.local.notes || {}) };
-  if (text) notes[name] = text;
-  else delete notes[name];
-  try {
-    await saveLocal({ notes });
-  } catch (err) {
+  return updateLocal((draft) => {
+    if (text) draft.notes[name] = text;
+    else delete draft.notes[name];
+    return { notes: draft.notes };
+  }).catch((err) => {
     if (status) status.textContent = 'Could not save: ' + (err.message || err);
-  }
+  });
 }
 
 async function openFolder(path) {

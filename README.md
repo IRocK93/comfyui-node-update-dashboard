@@ -133,7 +133,9 @@ node-updates/
 │  └─ app.js            Filters, search, sort, expand rows, copy, export, polling
 ├─ tests/
 │  ├─ test_review_rules.py  Stdlib tests for review and safety rules
-│  └─ test_local_history.py Stdlib tests for notes, ignore/pin lists and history
+│  ├─ test_local_history.py Stdlib tests for notes, ignore/pin lists, history and local API
+│  ├─ test_local_ui.py      Runs the Node UI logic tests from unittest
+│  └─ test_local_ui.mjs     Node tests for ignore/pin saving and manual pin status
 └─ data/
    ├─ latest.json       Latest check result (generated; safe to delete)
    └─ history.json      Short check history, last 60 checks (generated; safe to delete)
@@ -483,9 +485,12 @@ leaves the previous `data/latest.json` in place and reports `error`.
   ignored folder is hidden from the lists; the **Ignored** chip shows ignored
   folders so you can bring them back. A pin mutes the update alert while the
   folder stays at the same local commit (git) or local version (manual); the
-  **Pinned** chip lists all pins so you can remove them. A pin stops when the
-  folder version changes. All of these are saved in `config.json` on this
-  computer and are not part of Export JSON.
+  **Pinned** chip lists all pins so you can remove them, and turns amber when
+  it has pins. A pinned row shows **Pinned** in the status column, for git
+  nodes and manual folders. A pin stops when the folder version changes. All
+  of these are saved in `config.json` on this computer and are not part of
+  Export JSON. A pending toggle save finishes before **Refresh checks** starts,
+  and the page reloads the saved local data when the check finishes.
 - **History** tab: every check adds a small record to `data/history.json`
   (newest 60 kept). It covers git nodes and manual folders. The tab shows
   recent checks, how long a git update or a newer manual version has been
@@ -529,6 +534,8 @@ leaves the previous `data/latest.json` in place and reports `error`.
   and the `data/latest.json` content does not change.
 - A pin is matched to the local commit (git) or local version (manual). After
   an update, the pin is stale and the row asks you to pin again or remove it.
+  Manual folders show **Pinned** while pinned, even when no registry pack
+  matches them. After unpin, the normal status returns.
 - The safety scan is basic. It is a text-pattern search plus an OSV.dev lookup,
   not a security audit. It cannot prove that a node is safe.
 - AI review and safety feedback can be wrong. The server removes claims that
@@ -673,14 +680,15 @@ node --check static/app.js
 python checker.py
 ```
 
-The review and safety rules have standard-library unit tests:
+The review, safety, local data and UI logic tests run from unittest:
 
 ```bash
 python -m unittest discover -s tests
 ```
 
-The tests do not need the network or the AI model. A page load and a live
-review are the current end-to-end verification.
+The UI logic tests call `node --test tests/test_local_ui.mjs` and are skipped
+when Node.js is not installed. The tests do not need the network or the AI
+model. A page load and a live review are the current end-to-end verification.
 
 ## License
 

@@ -1,8 +1,14 @@
 """Tests for local notes/lists and the short check history (stdlib only)."""
 
+import concurrent.futures
+import json
 import os
 import sys
+import tempfile
+import threading
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -81,6 +87,75 @@ class LocalCleanTests(unittest.TestCase):
         self.assertEqual(payload["notes"], {"A": "note"})
         self.assertEqual(payload["ignored"], ["B"])
         self.assertEqual(payload["pins"]["A"]["commit"], "abc")
+
+
+class QuietHandler(server.Handler):
+    def log_message(self, fmt, *args):  # noqa: A003
+        pass
+
+
+class LocalApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.orig_config = checker.CONFIG
+        checker.CONFIG = os.path.join(self.tmp.name, "config.json")
+        self.addCleanup(setattr, checker, "CONFIG", self.orig_config)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def request_json(self, path, body=None):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(
+            url, data=data, headers={"Content-Type": "application/json"},
+            method="POST" if body is not None else "GET",
+        )
+        with urllib.request.urlopen(req, timeout=5) as res:
+            return json.load(res)
+
+    def test_local_toggles_save_and_next_refresh_keeps_them(self):
+        saved = self.request_json("/api/local", {
+            "ignored": ["IgnoredNode"],
+            "pins": {"ManualNode": {"commit": "", "version": "1.0.0"}},
+        })
+        self.assertEqual(saved["ignored"], ["IgnoredNode"])
+        self.assertEqual(saved["pins"]["ManualNode"], {"commit": "", "version": "1.0.0"})
+
+        # The next refresh writes latest.json and history.json. Local toggles must stay saved.
+        orig = (checker.LATEST, checker.PREV, checker.HISTORY)
+        try:
+            checker.LATEST = os.path.join(self.tmp.name, "latest.json")
+            checker.PREV = os.path.join(self.tmp.name, "latest.prev.json")
+            checker.HISTORY = os.path.join(self.tmp.name, "history.json")
+            checker.save_result(make_run(
+                "2026-01-01T10:00:00+00:00",
+                [git_item("IgnoredNode", "up-to-date")],
+                manual=[manual_item("ManualNode", "older")],
+            ))
+        finally:
+            checker.LATEST, checker.PREV, checker.HISTORY = orig
+
+        after = self.request_json("/api/local")
+        self.assertEqual(after["ignored"], ["IgnoredNode"])
+        self.assertEqual(after["pins"], {"ManualNode": {"commit": "", "version": "1.0.0"}})
+        self.assertEqual(checker.load_config()["ignored"], ["IgnoredNode"])
+
+    def test_local_toggle_saves_do_not_drop_each_other(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            ignore_save = ex.submit(self.request_json, "/api/local", {"ignored": ["IgnoredNode"]})
+            pin_save = ex.submit(self.request_json, "/api/local", {
+                "pins": {"ManualNode": {"commit": "", "version": "2.0.0"}},
+            })
+            ignore_save.result()
+            pin_save.result()
+        after = self.request_json("/api/local")
+        self.assertEqual(after["ignored"], ["IgnoredNode"])
+        self.assertEqual(after["pins"], {"ManualNode": {"commit": "", "version": "2.0.0"}})
 
 
 class HistoryTests(unittest.TestCase):

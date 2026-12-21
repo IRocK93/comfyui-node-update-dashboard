@@ -56,6 +56,7 @@ PREV = os.path.join(HERE, "data", "latest.prev.json")
 HISTORY = os.path.join(HERE, "data", "history.json")
 HISTORY_MAX_RUNS = 60
 LOCAL_NOTE_MAX = 500
+CONFIG_LOCK = threading.Lock()
 
 DATA = CUSTOM = MANAGER_DIR = MANAGER_HISTORY = MANAGER_CACHE = ""
 
@@ -169,11 +170,26 @@ def load_config():
 
 
 def save_config(cfg):
-    tmp = CONFIG + ".tmp"
+    tmp = f"{CONFIG}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
     os.replace(tmp, CONFIG)
     return CONFIG
+
+
+def save_local_config(patch):
+    """Save local notes, ignore list and pins in config.json. Return the full config."""
+    patch = patch if isinstance(patch, dict) else {}
+    with CONFIG_LOCK:
+        cfg = load_config()
+        if "notes" in patch:
+            cfg["notes"] = clean_notes(patch.get("notes"))
+        if "ignored" in patch:
+            cfg["ignored"] = clean_ignored(patch.get("ignored"))
+        if "pins" in patch:
+            cfg["pins"] = clean_pins(patch.get("pins"))
+        save_config(cfg)
+    return cfg
 
 
 def set_data_dir(path):

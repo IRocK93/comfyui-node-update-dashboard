@@ -1568,14 +1568,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self.send_json({"error": "Bad request body."}, status=400)
             return
-        cfg = checker.load_config()
-        if "notes" in body:
-            cfg["notes"] = checker.clean_notes(body.get("notes"))
-        if "ignored" in body:
-            cfg["ignored"] = checker.clean_ignored(body.get("ignored"))
-        if "pins" in body:
-            cfg["pins"] = checker.clean_pins(body.get("pins"))
-        checker.save_config(cfg)
+        cfg = checker.save_local_config(body)
         self.send_json(local_payload(cfg))
 
     def save_settings(self):
@@ -1607,33 +1600,34 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": " ".join(errors)}, status=400)
             return
 
-        cfg = checker.load_config()
-        before = effective_data_dir(cfg)
-        cfg.update(data_dir=data_dir, port=ports["port"], comfyui_port=ports["comfyui_port"])
-        # AI settings (optional).
-        body_ai = body.get("ai")
-        if isinstance(body_ai, dict):
-            ai = cfg.setdefault("ai", {})
-            if isinstance(body_ai.get("enabled"), bool):
-                ai["enabled"] = body_ai["enabled"]
-            for k in ("base_url", "model", "endpoint_type", "preset"):
-                if isinstance(body_ai.get(k), str):
-                    ai[k] = body_ai[k].strip()
-            if isinstance(body_ai.get("temperature"), (int, float)):
-                v = float(body_ai["temperature"])
-                if 0 <= v <= 2:
-                    ai["temperature"] = v
-            if isinstance(body_ai.get("max_tokens"), int):
-                v = int(body_ai["max_tokens"])
-                if 64 <= v <= 8192:
-                    ai["max_tokens"] = v
-            # API key: update only if a new non-empty value is given; clear if requested.
-            if body_ai.get("clear_key"):
-                ai["api_key"] = ""
-            elif isinstance(body_ai.get("api_key"), str) and body_ai["api_key"].strip():
-                ai["api_key"] = body_ai["api_key"].strip()
-        checker.save_config(cfg)
-        after = effective_data_dir(cfg)
+        with checker.CONFIG_LOCK:
+            cfg = checker.load_config()
+            before = effective_data_dir(cfg)
+            cfg.update(data_dir=data_dir, port=ports["port"], comfyui_port=ports["comfyui_port"])
+            # AI settings (optional).
+            body_ai = body.get("ai")
+            if isinstance(body_ai, dict):
+                ai = cfg.setdefault("ai", {})
+                if isinstance(body_ai.get("enabled"), bool):
+                    ai["enabled"] = body_ai["enabled"]
+                for k in ("base_url", "model", "endpoint_type", "preset"):
+                    if isinstance(body_ai.get(k), str):
+                        ai[k] = body_ai[k].strip()
+                if isinstance(body_ai.get("temperature"), (int, float)):
+                    v = float(body_ai["temperature"])
+                    if 0 <= v <= 2:
+                        ai["temperature"] = v
+                if isinstance(body_ai.get("max_tokens"), int):
+                    v = int(body_ai["max_tokens"])
+                    if 64 <= v <= 8192:
+                        ai["max_tokens"] = v
+                # API key: update only if a new non-empty value is given; clear if requested.
+                if body_ai.get("clear_key"):
+                    ai["api_key"] = ""
+                elif isinstance(body_ai.get("api_key"), str) and body_ai["api_key"].strip():
+                    ai["api_key"] = body_ai["api_key"].strip()
+            checker.save_config(cfg)
+            after = effective_data_dir(cfg)
         data_changed = os.path.normcase(before) != os.path.normcase(after)
         running_port = self.server.server_address[1]
         self.send_json({
