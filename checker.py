@@ -31,7 +31,7 @@ import tomllib
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 SAFETY_PATTERNS = [
     ("eval or exec", r"(?<![\w.])(eval|exec)\s*\(|\bbuiltins\.(eval|exec)\s*\("),
