@@ -491,8 +491,10 @@ leaves the previous `data/latest.json` in place and reports `error`.
   of these are saved in `config.json` on this computer and are not part of
   Export JSON. A pending toggle save finishes before **Refresh checks** starts,
   and the page reloads the saved local data when the check finishes.
-- **History** tab: every check adds a small record to `data/history.json`
-  (newest 60 kept). It covers git nodes and manual folders. The tab shows
+- **History** tab: a check adds a small record to `data/history.json` only
+  when a git node status or a manual folder version changes. The first check
+  is always saved. The newest 60 records are kept. It covers git nodes and
+  manual folders. The History counter counts saved records. The tab shows
   recent checks, how long a git update or a newer manual version has been
   waiting, git nodes that moved from update available to up to date, manual
   folders that moved from registry newer to same or local newer, registry match
@@ -525,8 +527,10 @@ leaves the previous `data/latest.json` in place and reports `error`.
 - The checker runs on Windows paths by default but uses `os.path`, so it
   works with `COMFYUI_DATA_DIR` on other systems too.
 - The server has no authentication and should stay on `127.0.0.1`.
-- History is a short local record only (`data/history.json`, last 60 checks,
-  git nodes and manual folders). It is not a database and it is not exported.
+- History is a short local record only (`data/history.json`, last 60 records,
+  git nodes and manual folders). A record is added only when a git node status
+  or a manual version changes; the first check is always saved. It is not a
+  database and it is not exported.
 - Old history records made before manual folders were added have no manual
   data. Manual waiting times and changes start from the first check after the
   update that includes them.

@@ -237,6 +237,67 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(summary["nodes"], {})
         self.assertEqual(summary["runs"], [])
 
+    def test_unchanged_check_is_not_added(self):
+        old = checker.HISTORY
+        try:
+            target = os.path.join(ROOT, "data", "_test_history.json")
+            checker.HISTORY = target
+            if os.path.exists(target):
+                os.remove(target)
+            data = checker.append_history(make_run(
+                "2026-01-01T10:00:00+00:00",
+                [git_item("A", "update-available")],
+                manual=[manual_item("M", "older")],
+            ))
+            self.assertEqual(len(data["runs"]), 1)
+            # Same node status and manual version: no new record.
+            data = checker.append_history(make_run(
+                "2026-01-02T10:00:00+00:00",
+                [git_item("A", "update-available")],
+                manual=[manual_item("M", "older")],
+            ), data)
+            self.assertEqual(len(data["runs"]), 1)
+            self.assertEqual(data["last_check_at"], "2026-01-02T10:00:00+00:00")
+            # A manual version change adds a record.
+            data = checker.append_history(make_run(
+                "2026-01-03T10:00:00+00:00",
+                [git_item("A", "update-available")],
+                manual=[manual_item("M", "same", "1.2.0", "1.2.0")],
+            ), data)
+            self.assertEqual(len(data["runs"]), 2)
+            # A git status change adds a record.
+            data = checker.append_history(make_run(
+                "2026-01-04T10:00:00+00:00",
+                [git_item("A", "up-to-date")],
+                manual=[manual_item("M", "same", "1.2.0", "1.2.0")],
+            ), data)
+            self.assertEqual(len(data["runs"]), 3)
+            saved = checker.load_history()
+            self.assertEqual(len(saved["runs"]), 3)
+            self.assertEqual(saved["last_check_at"], "2026-01-04T10:00:00+00:00")
+            logger = checker.summarize_history(saved)
+            self.assertEqual(logger["total_runs"], 3)
+            os.remove(target)
+        finally:
+            checker.HISTORY = old
+            if os.path.exists(os.path.join(ROOT, "data", "_test_history.json")):
+                os.remove(os.path.join(ROOT, "data", "_test_history.json"))
+
+    def test_waiting_days_use_last_check_time(self):
+        runs = [
+            checker.history_run(make_run(
+                "2026-01-01T10:00:00+00:00", [git_item("Wait", "update-available")],
+            )),
+            checker.history_run(make_run(
+                "2026-01-02T10:00:00+00:00", [git_item("Wait", "update-available")],
+            )),
+        ]
+        history = {"version": 1, "runs": runs[:1], "last_check_at": "2026-01-06T10:00:00+00:00"}
+        summary = checker.summarize_history(history)
+        self.assertEqual(summary["total_runs"], 1)
+        self.assertEqual(summary["nodes"]["Wait"]["waiting_since"], "2026-01-01T10:00:00+00:00")
+        self.assertEqual(summary["nodes"]["Wait"]["waiting_days"], 5.0)
+
     def test_manual_in_history_run(self):
         result = make_run(
             "2026-01-01T10:00:00+00:00",
@@ -309,14 +370,15 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(summary["runs"][0]["manual_nodes"], 1)
 
     def test_history_cap(self):
-        data = {"version": 1, "runs": [{"at": str(i), "git": {}} for i in range(checker.HISTORY_MAX_RUNS + 5)]}
+        data = {"version": 1, "runs": [], "last_check_at": ""}
         old = checker.HISTORY
         try:
             target = os.path.join(ROOT, "data", "_test_history.json")
             checker.HISTORY = target
             for i in range(checker.HISTORY_MAX_RUNS + 5):
+                status = "up-to-date" if i % 2 == 0 else "update-available"
                 data = checker.append_history(
-                    make_run(f"2026-01-01T10:00:{i % 60:02d}+00:00", [git_item("A", "up-to-date")]),
+                    make_run(f"2026-01-01T10:00:{i % 60:02d}+00:00", [git_item("A", status)]),
                     data,
                 )
             saved = checker.load_history()

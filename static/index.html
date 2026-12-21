@@ -173,7 +173,7 @@
         <li><strong>Ignore</strong> hides a folder from the lists. Use the <strong>Ignored</strong> chip to see it again and show it again.</li>
         <li><strong>Pin</strong> keeps a folder at the current version and mutes its update alert. A pinned row shows <strong>Pinned</strong> in the status column, for git nodes and manual folders. The pin stops when the folder version changes. Use the <strong>Pinned</strong> chip to see pins and remove them; it turns amber when it has pins.</li>
         <li>These items are saved in <code>node-updates/config.json</code> on this computer. They are not part of Export JSON.</li>
-        <li>Each check also adds a short record to <code>node-updates/data/history.json</code> (newest 60 checks). It covers git nodes and manual folders. Open the <strong>History</strong> tab to see waiting times, updated nodes and manual folders, manual install changes and failed checks.</li>
+        <li>A check adds a short record to <code>node-updates/data/history.json</code> only when a git node status or a manual folder version changes. The first check is always saved. The newest 60 records are kept. It covers git nodes and manual folders. Open the <strong>History</strong> tab to see waiting times, updated nodes and manual folders, manual install changes and failed checks.</li>
       </ul>
       <h3>Data</h3>
       <p>Results are saved to <code>node-updates/data/latest.json</code>. The server is local and read-only: it listens on <code>127.0.0.1</code> and never changes a node folder.</p>

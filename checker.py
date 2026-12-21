@@ -1184,8 +1184,12 @@ def load_history():
         return {"version": 1, "runs": []}
     runs = raw.get("runs") if isinstance(raw, dict) else None
     if not isinstance(runs, list):
-        return {"version": 1, "runs": []}
-    return {"version": 1, "runs": [r for r in runs if isinstance(r, dict)]}
+        return {"version": 1, "runs": [], "last_check_at": ""}
+    return {
+        "version": 1,
+        "runs": [r for r in runs if isinstance(r, dict)],
+        "last_check_at": str(raw.get("last_check_at") or ""),
+    }
 
 
 def history_run(result):
@@ -1228,14 +1232,40 @@ def history_run(result):
     }
 
 
+def _history_changed(prev, curr):
+    """Return True when a git node status or manual folder version changed."""
+    for section, fields in (
+        ("git", ("status",)),
+        ("manual", ("version_state", "version", "matched")),
+    ):
+        old_map = _run_section(prev, section)
+        new_map = _run_section(curr, section)
+        if set(old_map) != set(new_map):
+            return True
+        for name, info in new_map.items():
+            old = old_map.get(name)
+            info = info if isinstance(info, dict) else {}
+            old = old if isinstance(old, dict) else {}
+            for field in fields:
+                if old.get(field) != info.get(field):
+                    return True
+    return False
+
+
 def append_history(result, history=None):
-    """Add one record to data/history.json and keep only the newest runs."""
+    """Add a record only when a node status or manual version changed.
+
+    The first check is always saved. The newest HISTORY_MAX_RUNS records
+    are kept. last_check_at records the newest check time.
+    """
     data = history if isinstance(history, dict) else load_history()
     runs = [r for r in (data.get("runs") or []) if isinstance(r, dict)]
-    runs.append(history_run(result))
-    if len(runs) > HISTORY_MAX_RUNS:
-        runs = runs[-HISTORY_MAX_RUNS:]
-    data = {"version": 1, "runs": runs}
+    run = history_run(result)
+    if not runs or _history_changed(runs[-1], run):
+        runs.append(run)
+        if len(runs) > HISTORY_MAX_RUNS:
+            runs = runs[-HISTORY_MAX_RUNS:]
+    data = {"version": 1, "runs": runs, "last_check_at": str(run.get("at") or "")}
     os.makedirs(os.path.dirname(HISTORY), exist_ok=True)
     tmp = HISTORY + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -1257,8 +1287,8 @@ def _run_section(run, key):
     return value if isinstance(value, dict) else {}
 
 
-def _waiting_span(runs, name, section, field, value):
-    """Return (since, days): how long name kept field == value up to the last run."""
+def _waiting_span(runs, name, section, field, value, end_at=None):
+    """Return (since, days): how long name kept field == value up to the last check."""
     since = str(runs[-1].get("at") or "")
     for run in reversed(runs):
         item = _run_section(run, section).get(name)
@@ -1266,7 +1296,7 @@ def _waiting_span(runs, name, section, field, value):
             since = str(run.get("at") or since)
         else:
             break
-    last_dt = _parse_time(runs[-1].get("at"))
+    last_dt = _parse_time(end_at or runs[-1].get("at"))
     since_dt = _parse_time(since)
     days = 0
     if last_dt and since_dt:
@@ -1287,6 +1317,7 @@ def summarize_history(history):
     if isinstance(history, dict):
         runs = [r for r in (history.get("runs") or []) if isinstance(r, dict)]
     total = len(runs)
+    last_check_at = str(history.get("last_check_at") or "") if isinstance(history, dict) else ""
     nodes = {}
     manual = {}
 
@@ -1331,7 +1362,7 @@ def summarize_history(history):
             e["local_head"] = str(info.get("local_head") or "")
             if e["status"] == "update-available":
                 e["waiting_since"], e["waiting_days"] = _waiting_span(
-                    runs, str(name), "git", "status", "update-available"
+                    runs, str(name), "git", "status", "update-available", last_check_at
                 )
         for name, info in _run_section(last, "manual").items():
             if not isinstance(info, dict):
@@ -1343,7 +1374,7 @@ def summarize_history(history):
             e["latest"] = str(info.get("latest") or "")
             if e["version_state"] == "older":
                 e["waiting_since"], e["waiting_days"] = _waiting_span(
-                    runs, str(name), "manual", "version_state", "older"
+                    runs, str(name), "manual", "version_state", "older", last_check_at
                 )
 
     # Updates and changes between two saved runs.

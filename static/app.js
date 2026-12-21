@@ -145,7 +145,7 @@ const INFO = {
   'panel-history': {
     title: 'Check history',
     sub: 'History panel',
-    body: '<p>The dashboard keeps a short record of each check in <code>data/history.json</code> on this computer. It keeps the newest 60 checks for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Registry newer</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: registry match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
+    body: '<p>The dashboard keeps a short record in <code>data/history.json</code> on this computer. It adds a record only when a git node status or a manual folder version changes. The first check is always saved. It keeps the newest 60 records for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked, for each saved change.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Registry newer</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: registry match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
   },
   'panel-changes': {
     title: 'Changes since last check',
@@ -1108,11 +1108,11 @@ function renderHistory() {
   if (!body) return;
   const h = state.history;
   if (!h || !h.total_runs) {
-    body.innerHTML = '<p class="muted">No check history yet. Click “Refresh checks” to save the first record.</p>';
+    body.innerHTML = '<p class="muted">No check history yet. Click “Refresh checks” to save the first record. Later records are added only when a node status or manual version changes.</p>';
     return;
   }
   const parts = [];
-  parts.push(`<p class="changes-note">Saved ${h.total_runs} check${h.total_runs === 1 ? '' : 's'} in <code>data/history.json</code> on this computer (last 60 kept, git nodes and manual folders). History is not included in Export JSON.</p>`);
+  parts.push(`<p class="changes-note">Saved ${h.total_runs} change${h.total_runs === 1 ? '' : 's'} in <code>data/history.json</code> on this computer (a record is added only when a git node status or a manual version changes; last 60 kept). History is not included in Export JSON.</p>`);
 
   const runs = h.runs || [];
   if (runs.length) {
