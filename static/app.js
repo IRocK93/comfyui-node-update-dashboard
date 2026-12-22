@@ -60,8 +60,12 @@ const GIT_CHIP_HELP = {
 const MANUAL_CHIP_HELP = {
   all: 'Show every manual folder.',
   matched: 'The folder matches a pack in ComfyUI Manager.',
-  review: 'A possible match; check the folder by hand before trusting it.',
+  review: 'A possible match, or the local version needs a manual check.',
   unmatched: 'No matching pack found in ComfyUI Manager.',
+  older: 'Local version is older than the latest version in ComfyUI Manager.',
+  same: 'Local version equals the latest version in ComfyUI Manager.',
+  newer: 'Local version is newer than the latest version in ComfyUI Manager.',
+  unknown: 'Matched to a pack, but the local version cannot be read.',
   pinned: 'Manual folders that you pinned to a version. “Newer version” alerts are muted while the version stays the same.',
   ignored: 'Manual folders that you hid from the lists. Use this chip to see them and show them again.',
 };
@@ -111,31 +115,97 @@ function tile({ icon, title, sub, href, copy, action, tone, hold }) {
 
 const hint = (icon, tone, text) => `<p class="hint ${tone || ''}"><span class="hint-ico">${ICONS[icon] || ''}</span><span>${text}</span></p>`;
 
+const SEG_COLOR = {
+  'update-available': 'var(--amber)',
+  'up-to-date': 'var(--green)',
+  'local-ahead': 'var(--blue)',
+  'error': '#ef6b6b',
+  'no-remote': '#7e8aa0',
+  'pinned': '#818cf8',
+  'older': 'var(--amber)',
+  'same': 'var(--green)',
+  'newer': '#38bdf8',
+  'review': '#f97316',
+  'unknown': '#9aa7ba',
+  'unmatched': '#5b6678',
+  'git': '#8b7cf6',
+  'manager': '#2dd4bf',
+  'manual': '#f472b6',
+  'updates': 'var(--amber)',
+  'ok': 'var(--green)',
+};
+const helpLegend = (label, color, text) => `<li><span class="help-dot" style="background:${color}"></span><strong>${label}</strong>: ${text}</li>`;
+
 const INFO = {
-  'card-git-updates': {
-    title: 'Git updates available',
-    sub: 'Summary card',
-    body: '<p>Counts git-based folders whose remote repository has a commit that your local folder does not have.</p><p>Click the card to open <strong>Git nodes</strong> with the <strong>Update available</strong> filter on.</p><p class="help-note">To update one node, open its row and use ComfyUI Manager, or copy the git command. This page never changes files.</p>',
+  'stat-total': {
+    title: 'All nodes',
+    sub: 'Summary graph',
+    body: '<p>The outer ring shows all active nodes by installation method. The inner ring shows how many nodes need an update and how many do not.</p><ul>' +
+      helpLegend('Git', SEG_COLOR.git, 'the node folder has a <code>.git</code> folder. The check compares the local commit with the remote commit.') +
+      helpLegend('ComfyUI Manager', SEG_COLOR.manager, 'the folder has a <code>.tracking</code> file and no <code>.git</code> folder. ComfyUI Manager can update it.') +
+      helpLegend('Manual', SEG_COLOR.manual, 'the folder has no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update it.') +
+      helpLegend('Need update', SEG_COLOR.updates, 'git nodes with an update, ComfyUI Manager installs with a newer pack version, and manual folders with a newer pack version.') +
+      helpLegend('No update', SEG_COLOR.ok, 'all other active nodes.') +
+      '</ul><p>The number in the center is the total of active nodes. Ignored nodes are not counted. Click a legend row to open that list.</p>',
   },
-  'card-git-ok': {
-    title: 'Git nodes up to date',
-    sub: 'Summary card',
-    body: '<p>Counts git-based folders whose local commit equals the remote branch head.</p><p>The small line under the number shows how many are <strong>local ahead</strong>, <strong>failed</strong>, or have <strong>local changes</strong>.</p><p>Click the card to open <strong>Git nodes</strong> with the <strong>Up to date</strong> filter on.</p>',
+  'stat-updates': {
+    title: 'Updates needed',
+    sub: 'Summary graph',
+    body: '<p>Counts every active node whose local version or commit is behind.</p><ul>' +
+      helpLegend('Git', SEG_COLOR.git, 'git nodes with an update available.') +
+      helpLegend('ComfyUI Manager', SEG_COLOR.manager, 'ComfyUI Manager installs with a newer pack version.') +
+      helpLegend('Manual', SEG_COLOR.manual, 'manual folders with a newer pack version.') +
+      '</ul><p>Click a legend row to open that list with the filter on.</p>',
   },
-  'card-manual-match': {
-    title: 'ComfyUI Manager matches',
-    sub: 'Summary card',
-    body: '<p>Counts non-git folders that match a pack in ComfyUI Manager: ComfyUI Manager installs (a <code>.tracking</code> file) and manual folders.</p><p>A match means ComfyUI Manager can install and update the pack.</p><p>Click the card to open <strong>ComfyUI Manager</strong> with the <strong>Matched</strong> filter on.</p>',
+  'stat-git': {
+    title: 'Git nodes',
+    sub: 'Summary graph',
+    body: '<p>Shows all git nodes by status. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul>' +
+      helpLegend('Update available', SEG_COLOR['update-available'], 'the remote has a newer commit.') +
+      helpLegend('Up to date', SEG_COLOR['up-to-date'], 'the local commit is the same as the remote commit.') +
+      helpLegend('Local ahead', SEG_COLOR['local-ahead'], 'the local branch has commits that the remote does not have.') +
+      helpLegend('Check failed', SEG_COLOR.error, 'the remote check did not finish.') +
+      helpLegend('No remote', SEG_COLOR['no-remote'], 'the git folder has no remote URL.') +
+      helpLegend('Pinned', SEG_COLOR.pinned, 'the node is pinned. It keeps its own part of the ring while the pin is active.') +
+      '</ul><p>Click a legend row to open <strong>Git nodes</strong> with that filter on.</p>',
   },
-  'card-manual-unmatched': {
-    title: 'Not in ComfyUI Manager',
-    sub: 'Summary card',
-    body: '<p>Counts non-git folders that match no pack in ComfyUI Manager.</p><p>ComfyUI Manager cannot update these folders. Update them by hand from their source.</p><p>Click the card to open <strong>Manual</strong> with the <strong>No match</strong> filter on.</p>',
+  'stat-manager': {
+    title: 'ComfyUI Manager installs',
+    sub: 'Summary graph',
+    body: '<p>Shows ComfyUI Manager installs (a <code>.tracking</code> file) by version state.</p><ul>' +
+      helpLegend('Update available', SEG_COLOR.older, 'ComfyUI Manager has a newer version.') +
+      helpLegend('Up to date', SEG_COLOR.same, 'the local version is the same as the latest version in ComfyUI Manager.') +
+      helpLegend('Local newer', SEG_COLOR.newer, 'the local version is newer than the latest version in ComfyUI Manager.') +
+      helpLegend('Check versions', SEG_COLOR.review, 'the match needs a look by hand.') +
+      helpLegend('Unknown version', SEG_COLOR.unknown, 'the folder matches a pack, but the local version cannot be read.') +
+      helpLegend('Pinned', SEG_COLOR.pinned, 'the node is pinned. It keeps its own part of the ring while the pin is active.') +
+      helpLegend('Not matched', SEG_COLOR.unmatched, 'the folder matches no pack in ComfyUI Manager.') +
+      '</ul><p>Click a legend row to open the <strong>ComfyUI Manager</strong> tab with that filter on.</p>',
   },
-  'card-manual-older': {
-    title: 'Newer versions available',
-    sub: 'Summary card',
-    body: '<p>Counts non-git folders whose local version is older than the latest version in ComfyUI Manager. The small line under the number shows the split between ComfyUI Manager installs and manual folders. Pinned folders are not counted.</p><p>Click the card to open <strong>All nodes</strong> with the <strong>Newer version</strong> filter on.</p>',
+  'stat-manual': {
+    title: 'Manual folders',
+    sub: 'Summary graph',
+    body: '<p>Shows manual folders (no <code>.git</code>, no <code>.tracking</code>) by version state.</p><ul>' +
+      helpLegend('Update available', SEG_COLOR.older, 'ComfyUI Manager has a newer version.') +
+      helpLegend('Up to date', SEG_COLOR.same, 'the local version is the same as the latest version in ComfyUI Manager.') +
+      helpLegend('Local newer', SEG_COLOR.newer, 'the local version is newer than the latest version in ComfyUI Manager.') +
+      helpLegend('Check versions', SEG_COLOR.review, 'the match needs a look by hand.') +
+      helpLegend('Unknown version', SEG_COLOR.unknown, 'the folder matches a pack, but the local version cannot be read.') +
+      helpLegend('Pinned', SEG_COLOR.pinned, 'the folder is pinned. It keeps its own part of the ring while the pin is active.') +
+      helpLegend('Not matched', SEG_COLOR.unmatched, 'the folder matches no pack in ComfyUI Manager.') +
+      '</ul><p>Click a legend row to open the <strong>Manual</strong> tab with that filter on.</p>',
+  },
+  'stat-attention': {
+    title: 'Needs attention',
+    sub: 'Summary badges',
+    body: '<p>Small notes that overlap the rings.</p><ul>' +
+      helpLegend('Failed checks', SEG_COLOR.error, 'git nodes whose remote check failed.') +
+      helpLegend('Local changes', SEG_COLOR.updates, 'git nodes with uncommitted changes.') +
+      helpLegend('Unknown version', SEG_COLOR.unknown, 'ComfyUI Manager installs or manual folders whose local version cannot be read.') +
+      helpLegend('Check versions', SEG_COLOR.review, 'matches that need a look by hand.') +
+      helpLegend('Pinned', SEG_COLOR.pinned, 'nodes you pinned.') +
+      helpLegend('Ignored', '#9aa7ba', 'folders you ignored. They are not counted in the rings.') +
+      '</ul><p>Click a badge to open the matching list.</p>',
   },
   'panel-all': {
     title: 'All nodes',
@@ -543,24 +613,27 @@ function ngKey(source) {
 }
 
 function manualSummary(group) {
-  const out = { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0, older: 0 };
+  const out = { total: 0, matched: 0, review: 0, unmatched: 0, older: 0, same: 0, newer: 0, unknown: 0, pinned: 0, ignored: 0 };
   const items = state.data ? state.data.manual.items : [];
   for (const it of items) {
     if (group && nonGitGroup(it) !== group) continue;
     if (isIgnored(it.name)) { out.ignored++; continue; }
     out.total++;
+    const vs = manualEffective(it);
     if (it.matched) {
       out.matched++;
-      if (it.confidence === 'review') out.review++;
+      if (it.confidence === 'review' || vs === 'review') out.review++;
     } else {
       out.unmatched++;
     }
-    if (manualEffective(it) === 'older') out.older++;
+    if (vs === 'older') out.older++;
+    else if (vs === 'same') out.same++;
+    else if (vs === 'newer') out.newer++;
+    else if (vs === 'local-version-unknown' || vs === 'unknown') out.unknown++;
     if (pinActive(it.name, it, 'manual')) out.pinned++;
   }
   return out;
 }
-
 const NOTE_MAX = 500;
 
 function noteBlock(name) {
@@ -601,76 +674,210 @@ function historyHints(name, kind) {
   return parts;
 }
 
-function renderCards(d) {
-  const el = $('#cards');
-  let gitCards;
-  let otherCards;
-  if (d) {
-    const t = d.totals;
-    const gs = gitSummary();
-    const ms = manualSummary();
-    const msMgr = manualSummary('manager');
-    const msMan = manualSummary('manual');
-    const gc = gs.counts;
-    gitCards = [
-      {
-        cls: 'amber', label: 'Git updates available', value: gc['update-available'] || 0,
-        sub: `of ${t.git} git nodes${gs.ignored ? ` · ${gs.ignored} ignored` : ''}${gs.pinned ? ` · ${gs.pinned} pinned` : ''}`,
-        tab: 'git', filter: 'update-available', help: 'card-git-updates',
-      },
-      {
-        cls: 'green', label: 'Git nodes up to date', value: gc['up-to-date'] || 0,
-        sub: `${gc['local-ahead'] || 0} local ahead · ${gc['error'] || 0} failed · ${gs.dirty} with local changes`,
-        tab: 'git', filter: 'up-to-date', help: 'card-git-ok',
-      },
-    ];
-    otherCards = [
-      {
-        cls: 'amber', label: 'Newer versions available', value: ms.older || 0,
-        sub: `${msMgr.older} ComfyUI Manager · ${msMan.older} manual`,
-        tab: 'all', filter: 'older', help: 'card-manual-older',
-      },
-      {
-        cls: 'blue', label: 'ComfyUI Manager matches', value: ms.matched || 0,
-        sub: `of ${t.manual + t.manager_registry} non-git folders${ms.review ? ` · ${ms.review} to review` : ''}${ms.ignored ? ` · ${ms.ignored} ignored` : ''}`,
-        tab: 'manager', filter: 'matched', help: 'card-manual-match',
-      },
-      {
-        cls: 'grey', label: 'Not in ComfyUI Manager', value: ms.unmatched || 0,
-        sub: 'Manager cannot update these', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched',
-      },
-    ];
-  } else {
-    gitCards = [
-      { cls: 'amber', label: 'Git updates available', value: '–', sub: 'No data yet', tab: 'git', filter: 'update-available', help: 'card-git-updates' },
-      { cls: 'green', label: 'Git nodes up to date', value: '–', sub: 'No data yet', tab: 'git', filter: 'up-to-date', help: 'card-git-ok' },
-    ];
-    otherCards = [
-      { cls: 'amber', label: 'Newer versions available', value: '–', sub: 'No data yet', tab: 'all', filter: 'older', help: 'card-manual-older' },
-      { cls: 'blue', label: 'ComfyUI Manager matches', value: '–', sub: 'No data yet', tab: 'manager', filter: 'matched', help: 'card-manual-match' },
-      { cls: 'grey', label: 'Not in ComfyUI Manager', value: '–', sub: 'No data yet', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched' },
-    ];
-  }
-  const cardHtml = (c) => `
-    <div class="card ${c.cls}">
-      <button type="button" class="card-main" data-tab="${c.tab}" data-filter="${c.filter}" ${d ? '' : 'disabled'}>
-        <span class="card-label">${esc(c.label)}</span>
-        <span class="card-value">${esc(c.value)}</span>
-        <span class="card-sub">${esc(c.sub)}</span>
-      </button>
-      <button type="button" class="q-btn card-q" data-help="${c.help}" title="What is this card?" aria-label="About this card: ${esc(c.label)}">?</button>
-    </div>`;
-  const groups = [
-    { key: 'git', title: 'Git nodes', grow: 2, cards: gitCards },
-    { key: 'other', title: 'ComfyUI Manager and manual folders', grow: 3, cards: otherCards },
-  ];
-  el.innerHTML = groups.map((g) => `
-    <div class="card-group ${g.key}" style="flex-grow:${g.grow}">
-      <h3 class="card-group-title">${esc(g.title)}</h3>
-      <div class="cards">${g.cards.map(cardHtml).join('')}</div>
-    </div>`).join('');
+const SEG_LABEL = {
+  'update-available': 'Update available',
+  'up-to-date': 'Up to date',
+  'local-ahead': 'Local ahead',
+  'error': 'Check failed',
+  'no-remote': 'No remote',
+  'pinned': 'Pinned',
+  'older': 'Update available',
+  'same': 'Up to date',
+  'newer': 'Local newer',
+  'review': 'Check versions',
+  'unknown': 'Unknown version',
+  'unmatched': 'Not matched',
+};
+
+function ringSegments(segs, total, r, sw, clickable = true) {
+  const C = 2 * Math.PI * r;
+  let acc = 0;
+  return segs.filter((s) => s.count > 0).map((s) => {
+    const len = total ? (C * s.count) / total : 0;
+    const start = total ? (C * acc) / total : 0;
+    acc += s.count;
+    const attrs = clickable && s.tab ? ` data-tab="${esc(s.tab)}" data-filter="${esc(s.filter)}"` : '';
+    return `<circle class="seg" data-seg="${esc(s.key)}" cx="60" cy="60" r="${r}" fill="none" stroke="currentColor" style="color:${s.color};--sw:${sw}px;--circ:${C.toFixed(2)}px;--len:${len.toFixed(2)}px;--gap:${(C - len).toFixed(2)}px;stroke-dasharray:${len.toFixed(2)} ${(C - len).toFixed(2)};stroke-dashoffset:${(-start).toFixed(2)}"${attrs}><title>${esc(s.label)}: ${s.count}</title></circle>`;
+  }).join('');
 }
 
+function ringSvg(rings) {
+  return `<svg class="stat-ring" viewBox="0 0 120 120" aria-hidden="true">` + rings.map((ring) => {
+    const track = `<circle class="seg-track" cx="60" cy="60" r="${ring.r}" fill="none" style="--sw:${ring.sw}px" />`;
+    return track + ringSegments(ring.segs, ring.total, ring.r, ring.sw, ring.clickable !== false);
+  }).join('') + `</svg>`;
+}
+
+function gitRingSegments(items) {
+  const counts = {};
+  for (const it of items) {
+    const k = gitEffective(it);
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const order = ['update-available', 'up-to-date', 'local-ahead', 'error', 'no-remote', 'pinned'];
+  return order.filter((k) => counts[k]).map((k) => ({
+    key: k, label: SEG_LABEL[k], color: SEG_COLOR[k], count: counts[k], tab: 'git', filter: k,
+  }));
+}
+
+function nonGitSegments(items, tab) {
+  const counts = {};
+  for (const it of items) {
+    let k;
+    if (!it.matched) k = 'unmatched';
+    else {
+      const vs = manualEffective(it);
+      if (!vs || vs === 'local-version-unknown' || vs === 'unknown') k = 'unknown';
+      else k = vs;
+    }
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const order = ['older', 'same', 'newer', 'review', 'unknown', 'pinned', 'unmatched'];
+  return order.filter((k) => counts[k]).map((k) => ({
+    key: k, label: SEG_LABEL[k] || k, color: SEG_COLOR[k] || '#9aa7ba', count: counts[k], tab, filter: k,
+  }));
+}
+
+function statLegendRow(s, total, clickable = true) {
+  let pct = total ? Math.round((100 * s.count) / total) : 0;
+  if (s.count > 0 && pct === 0) pct = '<1';
+  const pctText = pct + '%';
+  const inner = `<span class="legend-dot" style="background:${s.color}"></span><span class="legend-label">${esc(s.label)}</span><span class="legend-count">${s.count}</span><span class="legend-pct">${pctText}</span>`;
+  if (!clickable || !s.tab) return `<div class="legend-row static" data-seg="${esc(s.key)}">${inner}</div>`;
+  return `<button type="button" class="legend-row" data-seg="${esc(s.key)}" data-tab="${esc(s.tab)}" data-filter="${esc(s.filter)}"${s.count ? '' : ' disabled'}>${inner}</button>`;
+}
+
+function statPanelHtml(o) {
+  return `
+    <section class="stat-panel ${esc(o.key)}">
+      <div class="stat-head">
+        <h3>${esc(o.title)}</h3>
+        <button class="q-btn" type="button" data-help="${esc(o.help)}" title="About this graph" aria-label="About ${esc(o.title)}">?</button>
+      </div>
+      <div class="stat-ring-wrap">
+        ${ringSvg(o.rings)}
+        <div class="stat-center"><strong>${esc(o.centerValue)}</strong><span>${esc(o.centerSub)}</span></div>
+      </div>
+      <div class="stat-legend">${o.legend || '<div class="legend-row static"><span class="legend-label">No items</span></div>'}</div>
+    </section>`;
+}
+
+function openFilter(tab, filter) {
+  if (tab === 'git') {
+    state.gitFilter = filter;
+    state.gitQuery = '';
+    const el = $('#git-search');
+    if (el) el.value = '';
+    renderGitChips();
+    renderGit();
+  } else if (tab === 'all') {
+    state.allFilter = filter;
+    state.allQuery = '';
+    const searchEl = $('#all-search');
+    if (searchEl) searchEl.value = '';
+    renderAllNodes();
+  } else {
+    const p = ngKey(tab);
+    state[p + 'Filter'] = filter;
+    state[p + 'Query'] = '';
+    const searchEl = $('#' + p + '-search');
+    if (searchEl) searchEl.value = '';
+    renderManualChips(p);
+    renderManual(p);
+  }
+  setTab(tab);
+}
+
+function renderCards(d) {
+  const el = $('#cards');
+  if (!el) return;
+  if (!d) {
+    el.innerHTML = '<div class="stats-empty">No data yet. Click “Refresh checks” to run the first check.</div>';
+    return;
+  }
+  const t = d.totals;
+  const gitItems = d.git.items.filter((it) => !isIgnored(it.name));
+  const mgrItems = d.manual.items.filter((it) => !isIgnored(it.name) && nonGitGroup(it) === 'manager');
+  const manItems = d.manual.items.filter((it) => !isIgnored(it.name) && nonGitGroup(it) === 'manual');
+  const gitSegs = gitRingSegments(gitItems);
+  const mgrSegs = nonGitSegments(mgrItems, 'manager');
+  const manSegs = nonGitSegments(manItems, 'manual');
+  const countOf = (segs, key) => (segs.find((s) => s.key === key) || {}).count || 0;
+  const gitUpd = countOf(gitSegs, 'update-available');
+  const mgrUpd = countOf(mgrSegs, 'older');
+  const manUpd = countOf(manSegs, 'older');
+  const updTotal = gitUpd + mgrUpd + manUpd;
+  const activeTotal = gitItems.length + mgrItems.length + manItems.length;
+
+  const outerSegs = [
+    { key: 'git', label: 'Git', color: SEG_COLOR.git, count: gitItems.length, tab: 'git', filter: 'all' },
+    { key: 'manager', label: 'ComfyUI Manager', color: SEG_COLOR.manager, count: mgrItems.length, tab: 'manager', filter: 'all' },
+    { key: 'manual', label: 'Manual', color: SEG_COLOR.manual, count: manItems.length, tab: 'manual', filter: 'all' },
+  ];
+  const innerSegs = [
+    { key: 'updates', label: 'Need update', color: SEG_COLOR.updates, count: updTotal },
+    { key: 'ok', label: 'No update', color: SEG_COLOR.ok, count: activeTotal - updTotal },
+  ];
+  const totalLegend = '<div class="legend-group-title">Installation method</div>' +
+    outerSegs.map((s) => statLegendRow(s, activeTotal)).join('') +
+    '<div class="legend-group-title">Updates</div>' +
+    innerSegs.map((s) => statLegendRow(s, activeTotal, false)).join('');
+
+  const updSegs = [
+    { key: 'git', label: 'Git', color: SEG_COLOR.git, count: gitUpd, tab: 'git', filter: 'update-available' },
+    { key: 'manager', label: 'ComfyUI Manager', color: SEG_COLOR.manager, count: mgrUpd, tab: 'manager', filter: 'older' },
+    { key: 'manual', label: 'Manual', color: SEG_COLOR.manual, count: manUpd, tab: 'manual', filter: 'older' },
+  ].filter((s) => s.count > 0);
+
+  const panels = [
+    statPanelHtml({
+      key: 'total', title: 'All nodes', help: 'stat-total', centerValue: activeTotal, centerSub: 'nodes',
+      rings: [
+        { segs: outerSegs, total: activeTotal, r: 52, sw: 9 },
+        { segs: innerSegs, total: activeTotal, r: 36, sw: 7, clickable: false },
+      ],
+      legend: totalLegend,
+    }),
+    statPanelHtml({
+      key: 'updates', title: 'Updates needed', help: 'stat-updates', centerValue: updTotal, centerSub: 'need update',
+      rings: [{ segs: updSegs, total: updTotal, r: 46, sw: 10 }],
+      legend: updSegs.map((s) => statLegendRow(s, updTotal)).join('') || '<div class="legend-row static"><span class="legend-label">No updates</span></div>',
+    }),
+    statPanelHtml({
+      key: 'git', title: 'Git nodes', help: 'stat-git', centerValue: gitItems.length, centerSub: 'git nodes',
+      rings: [{ segs: gitSegs, total: gitItems.length, r: 46, sw: 10 }],
+      legend: gitSegs.map((s) => statLegendRow(s, gitItems.length)).join(''),
+    }),
+    statPanelHtml({
+      key: 'manager', title: 'ComfyUI Manager', help: 'stat-manager', centerValue: mgrItems.length, centerSub: 'installs',
+      rings: [{ segs: mgrSegs, total: mgrItems.length, r: 46, sw: 10 }],
+      legend: mgrSegs.map((s) => statLegendRow(s, mgrItems.length)).join(''),
+    }),
+    statPanelHtml({
+      key: 'manual', title: 'Manual folders', help: 'stat-manual', centerValue: manItems.length, centerSub: 'folders',
+      rings: [{ segs: manSegs, total: manItems.length, r: 46, sw: 10 }],
+      legend: manSegs.map((s) => statLegendRow(s, manItems.length)).join(''),
+    }),
+  ];
+
+  const gs = gitSummary();
+  const msAll = manualSummary();
+  const msMgr = manualSummary('manager');
+  const ignoredTotal = (state.local.ignored || []).length;
+  const pinnedTotal = gs.pinned + msAll.pinned;
+  const attn = [
+    { key: 'error', label: 'Failed checks', count: gs.counts.error || 0, color: SEG_COLOR.error, tab: 'git', filter: 'error' },
+    { key: 'dirty', label: 'Local changes', count: gs.dirty || 0, color: SEG_COLOR.updates, tab: 'git', filter: 'dirty' },
+    { key: 'unknown', label: 'Unknown version', count: msAll.unknown, color: SEG_COLOR.unknown, tab: msMgr.unknown ? 'manager' : 'manual', filter: 'unknown' },
+  ];
+  if (msAll.review) attn.push({ key: 'review', label: 'Check versions', count: msAll.review, color: SEG_COLOR.review, tab: msMgr.review ? 'manager' : 'manual', filter: 'review' });
+  if (pinnedTotal) attn.push({ key: 'pinned', label: 'Pinned', count: pinnedTotal, color: SEG_COLOR.pinned, tab: gs.pinned ? 'git' : 'manual', filter: 'pinned' });
+  if (ignoredTotal) attn.push({ key: 'ignored', label: 'Ignored', count: ignoredTotal, color: '#9aa7ba', tab: 'all', filter: 'ignored' });
+  const attnHtml = `<span class="attn-head">Needs attention <button class="q-btn" type="button" data-help="stat-attention" title="About these badges" aria-label="About needs attention">?</button></span>` +
+    attn.map((a) => `<button type="button" class="attn-btn${a.count ? '' : ' is-zero'}" data-tab="${esc(a.tab)}" data-filter="${esc(a.filter)}"${a.count ? '' : ' disabled'}><span class="legend-dot" style="background:${a.color}"></span>${esc(a.label)} <span class="attn-count">${a.count}</span></button>`).join('');
+
+  el.innerHTML = `<div class="stats-grid">${panels.join('')}</div><div class="attn-strip">${attnHtml}</div>`;
+}
 function setTab(tab) {
   if (tab !== 'all' && tab !== 'manager' && tab !== 'manual' && tab !== 'changes' && tab !== 'history') tab = 'git';
   state.tab = tab;
@@ -921,12 +1128,17 @@ function renderGit() {
 function renderManualChips(source = 'manual') {
   const p = ngKey(source);
   const d = state.data;
-  const ms = d ? manualSummary(p) : { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
+  const fallback = { total: 0, matched: 0, review: 0, unmatched: 0, older: 0, same: 0, newer: 0, unknown: 0, pinned: 0, ignored: 0 };
+  const ms = d ? manualSummary(p) : fallback;
   const total = ms.total;
   const filterKey = p + 'Filter';
   const chips = [['all', 'All', total], ['matched', 'Matched', ms.matched]];
-  if (ms.review) chips.push(['review', 'To review', ms.review]);
+  if (ms.review) chips.push(['review', 'Check versions', ms.review]);
   chips.push(['unmatched', 'No match', ms.unmatched]);
+  if (ms.older) chips.push(['older', 'Newer version', ms.older]);
+  if (ms.same) chips.push(['same', 'Up to date', ms.same]);
+  if (ms.newer) chips.push(['newer', 'Local newer', ms.newer]);
+  if (ms.unknown) chips.push(['unknown', 'Unknown version', ms.unknown]);
   if (ms.pinned) chips.push(['pinned', 'Pinned', ms.pinned]);
   if (ms.ignored) chips.push(['ignored', 'Ignored', ms.ignored]);
   if (!chips.some(([key]) => key === state[filterKey])) state[filterKey] = 'all';
@@ -940,7 +1152,6 @@ function renderManualChips(source = 'manual') {
     return `<button type="button" class="${cls.join(' ')}" data-filter="${key}" aria-pressed="${active}" title="${esc(MANUAL_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
   }).join('');
 }
-
 function manualFiltered(source = 'manual') {
   const d = state.data;
   if (!d) return [];
@@ -956,11 +1167,14 @@ function manualFiltered(source = 'manual') {
       if (!ignored) return false;
     } else {
       if (ignored) return false;
+      const vs = manualEffective(it);
       if (flt === 'pinned') {
         if (!pinActive(it.name, it, 'manual')) return false;
       } else if (flt === 'matched' && !it.matched) return false;
       else if (flt === 'unmatched' && it.matched) return false;
-      else if (flt === 'review' && !(it.matched && it.confidence === 'review')) return false;
+      else if (flt === 'review' && !(it.matched && (it.confidence === 'review' || vs === 'review'))) return false;
+      else if (flt === 'unknown' && !(it.matched && (vs === 'local-version-unknown' || vs === 'unknown'))) return false;
+      else if ((flt === 'older' || flt === 'same' || flt === 'newer') && vs !== flt) return false;
     }
     if (!q) return true;
     const pack = it.pack || {};
@@ -2477,32 +2691,33 @@ function bindEvents() {
 
   $('#cards').addEventListener('click', (e) => {
     if (e.target.closest('.q-btn')) return;
-    const main = e.target.closest('.card-main');
-    if (!main || main.disabled) return;
-    const tab = main.dataset.tab;
-    const filter = main.dataset.filter;
-    if (tab === 'git') {
-      state.gitFilter = filter;
-      state.gitQuery = '';
-      $('#git-search').value = '';
-      renderGitChips();
-      renderGit();
-    } else if (tab === 'all') {
-      state.allFilter = filter;
-      state.allQuery = '';
-      const searchEl = $('#all-search');
-      if (searchEl) searchEl.value = '';
-      renderAllNodes();
-    } else {
-      const p = ngKey(tab);
-      state[p + 'Filter'] = filter;
-      state[p + 'Query'] = '';
-      const searchEl = $('#' + p + '-search');
-      if (searchEl) searchEl.value = '';
-      renderManualChips(p);
-      renderManual(p);
+    const target = e.target.closest('[data-tab][data-filter]');
+    if (!target || target.disabled) return;
+    openFilter(target.dataset.tab, target.dataset.filter);
+  });
+  $('#cards').addEventListener('mouseover', (e) => {
+    const row = e.target.closest('.legend-row');
+    if (row) {
+      const panel = row.closest('.stat-panel');
+      if (!panel) return;
+      panel.querySelectorAll('.seg').forEach((s) => s.classList.toggle('hot', s.dataset.seg === row.dataset.seg));
+      return;
     }
-    setTab(tab);
+    const seg = e.target.closest('.seg');
+    if (seg) {
+      const panel = seg.closest('.stat-panel');
+      if (!panel) return;
+      panel.querySelectorAll('.legend-row').forEach((r) => r.classList.toggle('hot', r.dataset.seg === seg.dataset.seg));
+    }
+  });
+  $('#cards').addEventListener('mouseout', (e) => {
+    const item = e.target.closest('.legend-row, .seg');
+    if (!item) return;
+    const panel = item.closest('.stat-panel');
+    if (panel) {
+      panel.querySelectorAll('.seg.hot').forEach((s) => s.classList.remove('hot'));
+      panel.querySelectorAll('.legend-row.hot').forEach((r) => r.classList.remove('hot'));
+    }
   });
 
   $('#git-search').addEventListener('input', (e) => { state.gitQuery = e.target.value; renderGit(); });

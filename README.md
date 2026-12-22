@@ -455,12 +455,14 @@ leaves the previous `data/latest.json` in place and reports `error`.
 
 - **Launcher:** `start-dashboard.bat` starts the server and the server opens
   the page in your browser.
-- Five summary cards in two groups (click a card to jump to the matching
-  list): **Git nodes** (git updates available, git nodes up to date) and
-  **ComfyUI Manager and manual folders** (newer versions available with the
-  ComfyUI Manager and manual split, ComfyUI Manager matches, not in ComfyUI
-  Manager). Git cards have a violet border. The other cards have a teal
-  border. Each card has a round **?** button with a short note.
+- **Summary graphs** (click a legend row or badge to open the matching list):
+  **All nodes** nested ring (outer: Git, ComfyUI Manager, Manual; inner: need
+  update, no update), **Updates needed** ring (split by source), **Git
+  nodes** ring (update, up to date, local ahead, failed, no remote),
+  **ComfyUI Manager** ring and **Manual folders** ring (by version state and
+  match), plus a **Needs attention** strip (failed checks, local changes,
+  unknown version, check versions, pinned, ignored). Ring segments redraw
+  and glow on mouse hover. Ignored folders are not counted.
 - Each panel heading has a round **?** button that explains the table, the
   columns and the action tiles.
 - Open rows show **action tiles** with an icon instead of a long text block:
