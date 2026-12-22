@@ -17,7 +17,7 @@ protect before you pull.
 - **See updates fast.** It checks every git-based custom node on your machine
   and compares your commit with the remote branch head.
 - **Find manual installs that Manager can update.** It matches git and manual
-  folders against the ComfyUI Registry cache with clear evidence.
+  folders against the ComfyUI Manager pack list with clear evidence.
 - **Change nothing.** All checks are read-only. It never fetches, pulls,
   installs, removes or edits a node folder, and it never changes Manager
   state.
@@ -123,7 +123,7 @@ node-updates/
 ├─ README.md            This guide: setup, rules, API, data schema
 ├─ .gitignore           Runtime output and Python cache
 ├─ LICENSE              MIT license
-├─ checker.py           Scan, git checks, registry matching, writes data/latest.json
+├─ checker.py           Scan, git checks, ComfyUI Manager matching, writes data/latest.json
 ├─ server.py            Local HTTP server, background refresh runner, settings API
 ├─ config.json          Saved settings, local notes, ignore list and pins (created by the app; optional)
 ├─ start-dashboard.bat  Windows launcher: starts the server and opens the page
@@ -162,7 +162,7 @@ Folders that start with `.` and `__pycache__` are skipped. Disabled node
 folders are not scanned.
 
 `manual` and `manager-registry` folders are both checked and written to
-`manual.items`, so Manager registry installs stay visible. The UI splits them:
+`manual.items`, so ComfyUI Manager installs stay visible. The UI splits them:
 the **ComfyUI Manager** tab shows `manager-registry` folders (a `.tracking`
 file) and the **Manual** tab shows `manual` folders. Each `manual.items[]`
 entry has `source`: `manual` or `manager-registry`.
@@ -212,32 +212,33 @@ Edge cases and notes:
 - `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and an SSH batch mode are
   set for network calls so git cannot hang on a login prompt.
 
-### 3. Registry matching (git and manual installs)
+### 3. ComfyUI Manager matching (git and manual installs)
 
 The same matching rules run for two groups:
 
-- **Manual folders and Manager registry installs:** the result decides the **Manual** and **ComfyUI Manager** tabs (`matched`, `unmatched`, version state).
+- **Manual folders and ComfyUI Manager installs:** the result decides the **Manual** and **ComfyUI Manager** tabs (`matched`, `unmatched`, version state).
 - **Git folders:** the result is extra information only. It is stored in
   `git.items[].registry` and shown as a **ComfyUI Manager** badge, a detail
   block, and the **ComfyUI Manager** chip. It never changes the git status.
   For git folders the checker also adds the git remote URL as a repository
-  candidate (score 97, evidence "Git remote URL equals the registry pack
+  candidate (score 97, evidence "Git remote URL equals the ComfyUI Manager pack
   repository."). Duplicate URLs are checked once.
 
 Matching uses only the folder name, `pyproject.toml` and (for git) the git
-remote URL, compared with the registry cache below. README links are not
+remote URL, compared with the ComfyUI Manager pack list below. README links are not
 used.
 
 Manager's own state labels every manual folder as `cnr` with version
-`unknown`. That is **not** a registry match; it only means the folder has no
-`.tracking` file. The checker matches against the real registry cache.
+`unknown`. That is **not** a match in ComfyUI Manager; it only means the folder
+has no `.tracking` file. The checker matches against the real ComfyUI Manager
+pack list.
 
-Registry source: the newest `*_nodes.json` file in
+Pack list source: the newest `*_nodes.json` file in
 `<DATA>/user/__manager/cache/` (the list ComfyUI-Manager downloads from the
-ComfyUI Registry). The checker reads:
+ComfyUI Manager). The checker reads:
 
 - `id`, `name`, `repository`
-- `latest_version.version` (shown as the registry latest version)
+- `latest_version.version` (shown as the latest version in ComfyUI Manager)
 - `downloads`, `github_stars`, `latest_version.createdAt`, `status`
 
 Entries with status `NodeStatusBanned` are skipped.
@@ -253,11 +254,11 @@ Matching rules, strongest first:
 
 | Score | Evidence |
 | --- | --- |
-| 100 | Folder name equals registry pack id (case-insensitive) |
-| 98 | `pyproject.toml` project name equals registry pack id |
-| 97 | A repository URL (`pyproject.toml` URL or, for git nodes, the git remote URL) equals the registry pack repository |
-| 96 | Folder name equals registry pack name |
-| 92 | `pyproject.toml` project name equals registry pack name |
+| 100 | Folder name equals ComfyUI Manager pack id (case-insensitive) |
+| 98 | `pyproject.toml` project name equals ComfyUI Manager pack id |
+| 97 | A repository URL (`pyproject.toml` URL or, for git nodes, the git remote URL) equals the ComfyUI Manager pack repository |
+| 96 | Folder name equals ComfyUI Manager pack name |
+| 92 | `pyproject.toml` project name equals ComfyUI Manager pack name |
 
 All rules are exact matches. Loose "remove separators" rules were removed
 because they gave 3 wrong matches with a different repository (for example
@@ -273,9 +274,9 @@ matched `ComfyUI_JoyAI_Echo_GGUF_Nodes` to `ComfyUI-GGUF` (a dependency)
 through a README link, which was wrong.
 
 Version comparison (`version_state`): leading numeric version segments are
-compared (`2.6.5` vs `2.7.2`). Values: `older` (registry newer), `same`,
+compared (`2.6.5` vs `2.7.2`). Values: `older` (newer version in ComfyUI Manager), `same`,
 `newer` (local newer), `local-version-unknown`, `review` (non-numeric
-versions differ), `unknown` (no registry version).
+versions differ), `unknown` (no version in ComfyUI Manager).
 
 ## Data output: `data/latest.json`
 
@@ -335,8 +336,8 @@ The checker writes one JSON file with this shape (some fields omitted here):
           },
           "confidence": "high",
           "evidence": [
-            "pyproject.toml project name equals the registry pack id.",
-            "pyproject.toml repository URL equals the registry pack repository."
+            "pyproject.toml project name equals the ComfyUI Manager pack id.",
+            "pyproject.toml repository URL equals the ComfyUI Manager pack repository."
           ]
         }
       }
@@ -359,7 +360,7 @@ The checker writes one JSON file with this shape (some fields omitted here):
         "path": "...\\custom_nodes\\ComfyUI-H3-Multishot",
         "matched": true,
         "confidence": "high",
-        "evidence": ["Folder name equals the registry pack id."],
+        "evidence": ["Folder name equals the ComfyUI Manager pack id."],
         "pack": {
           "id": "comfyui-h3-multishot",
           "name": "H3 Multishot",
@@ -387,7 +388,7 @@ Notes for consumers:
 
 - `version` is the checker's data format version.
 - `git.items[].status` is one of the five statuses above.
-- `git.items[].registry` is `null` when no registry pack matches, or an
+- `git.items[].registry` is `null` when no pack in ComfyUI Manager matches, or an
   object with `pack` (same shape as `manual.items[].pack`), `confidence`
   and `evidence`. `git.registry_matched` counts the non-null entries.
   This field is extra information; it does not change `status`.
@@ -396,7 +397,7 @@ Notes for consumers:
   `.tracking` file and no `.git`, else `manual`. `manual.items` holds both
   groups.
 - `totals.manual` counts manual folders (no `.git`, no `.tracking`).
-  `totals.manager_registry` counts ComfyUI Manager registry installs.
+  `totals.manager_registry` counts ComfyUI Manager installs.
 - `manager_label` is copied from the newest Manager batch record and may be
   empty for folders added after that snapshot.
 - Arrays are sorted by folder name (case-insensitive).
@@ -414,13 +415,13 @@ The server is a standard `ThreadingHTTPServer`. All responses are
 | `GET` | `/api/data` | Latest `data/latest.json`, or `{"empty": true}` if no check ran yet |
 | `GET` | `/api/status` | Refresh state (see below) |
 | `POST` | `/api/refresh` | Start a background check if one is not running. Returns `202` when started, `200` when one is already running |
-| `GET` | `/api/settings` | Current settings: `data_dir`, `port`, `comfyui_port`, `env_override`, `info` (node folder count, registry cache) |
+| `GET` | `/api/settings` | Current settings: `data_dir`, `port`, `comfyui_port`, `env_override`, `info` (node folder count, ComfyUI Manager cache) |
 | `GET` | `/api/settings/detect` | Auto-detect (read-only): `settings`, valid ComfyUI folders found (`candidates`), the best `data_dir`, and the first ComfyUI port that answers (0 if none) |
 | `POST` | `/api/settings` | Save `{data_dir, port, comfyui_port}` to `config.json`. Validates the folder (`custom_nodes` must exist) and the ports. Returns `400` with `error` on a bad value; else `{saved, data_changed, restart_required, settings}` |
-| `POST` | `/api/settings/validate` | Light validation of a folder path: returns whether `custom_nodes` exists and whether the Manager registry cache is present. Does not start a full check |
+| `POST` | `/api/settings/validate` | Light validation of a folder path: returns whether `custom_nodes` exists and whether the ComfyUI Manager cache is present. Does not start a full check |
 | `GET` | `/api/local` | Local-only data from `config.json`: `notes` (folder -> short note), `ignored` (folder names) and `pins` (folder -> `{commit, version}`). Not part of `data/latest.json` or Export JSON |
 | `POST` | `/api/local` | Save any of `{notes, ignored, pins}` to `config.json`. Returns the saved local data |
-| `GET` | `/api/history` | Summary of `data/history.json`: `total_runs`, `nodes` (waiting time and error count per git node), `manual` (waiting time and version state per manual folder), `updated` (git nodes and manual folders that moved to a newer version), `manual_changes` (registry match and version state changes for manual folders) and `runs` (newest 10 checks). Not part of Export JSON |
+| `GET` | `/api/history` | Summary of `data/history.json`: `total_runs`, `nodes` (waiting time and error count per git node), `manual` (waiting time and version state per manual folder), `updated` (git nodes and manual folders that moved to a newer version), `manual_changes` (ComfyUI Manager match and version state changes for manual folders) and `runs` (newest 10 checks). Not part of Export JSON |
 | `POST` | `/api/ai/review` | Review one node update with the configured AI model. Body: `{"name": "<node>"}`. Returns the checked review, the raw reply, the git context, `facts` (system facts for the UI), `parsed_ok`, and `model_input.messages` (the exact system and user messages sent to the model) |
 | `POST` | `/api/ai/chat` | Send chat messages through the backend. Body: `{"messages": [...], "node": "<optional node>"}` |
 | `POST` | `/api/safety/start` | Start a basic safety scan for one node. Returns `{"job": "<id>"}` |
@@ -454,9 +455,12 @@ leaves the previous `data/latest.json` in place and reports `error`.
 
 - **Launcher:** `start-dashboard.bat` starts the server and the server opens
   the page in your browser.
-- Four summary cards (click a card to jump to the matching list):
-  git updates available, git up to date, manual registry matches, manual no
-  match. Each card has a round **?** button with a short note about the card.
+- Five summary cards in two groups (click a card to jump to the matching
+  list): **Git nodes** (git updates available, git nodes up to date) and
+  **ComfyUI Manager and manual folders** (newer versions available with the
+  ComfyUI Manager and manual split, ComfyUI Manager matches, not in ComfyUI
+  Manager). Git cards have a violet border. The other cards have a teal
+  border. Each card has a round **?** button with a short note.
 - Each panel heading has a round **?** button that explains the table, the
   columns and the action tiles.
 - Open rows show **action tiles** with an icon instead of a long text block:
@@ -467,16 +471,16 @@ leaves the previous `data/latest.json` in place and reports `error`.
   is folded under **Why it matches** (`<details>`).
 - **All nodes** tab: one table of every folder (git nodes, ComfyUI Manager
   installs and manual folders) with source, status, local version or commit,
-  registry latest and pack. Search and source chips filter the list. Click a
-  row to open it in its own tab.
+  latest version and pack. Search and chips (source, Newer version) filter
+  the list. Click a row to open it in its own tab.
 - **Git nodes** tab: search, status chips (including **ComfyUI Manager** when
   any git node matches), sort (updates first, name, recent local commit),
   expandable rows with commits, branch note, dirty warning, error text, and
   a copy button for `git -C "<folder>" pull --ff-only`. A git node that also
-  matches a registry pack gets a **ComfyUI Manager** badge and a detail block
-  with the pack id, registry latest version and evidence.
+  matches a pack in ComfyUI Manager gets a **ComfyUI Manager** badge and a
+  detail block with the pack id, latest version and evidence.
 - **ComfyUI Manager** and **Manual** tabs: both list non-git folders with the
-  registry cache note, search, chips (all, matched, no match), sort,
+  ComfyUI Manager cache note, search, chips (all, matched, no match), sort,
   expandable rows with match evidence, local metadata,
   Manager label, steps to move a matched folder under Manager control, and a
   copy button for the pack id.
@@ -484,7 +488,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
 - **Settings** button: opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. **Auto-detect** fills the values it finds; you can confirm or edit them before **Save**. A folder change starts a new check. A port change needs a server restart. The ComfyUI port makes the ComfyUI action tiles open ComfyUI in the browser.
 - **Refresh checks** with progress bar and button lock while running.
 - **Difference-only refresh**: after each refresh, a **Changed** chip appears in
-  both Git and Manual tabs when items changed status, registry match,
+  both Git and Manual tabs when items changed status, ComfyUI Manager match,
   evidence or version since the last check. Click it to see only the changed
   rows. A note shows how many folders were removed since the last refresh.
 - **Stale-data signal**: the top bar shows how long ago the last check finished
@@ -494,7 +498,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
   tab. It lands on the right tab with that row searched.
 - **Possible match help**: a manual row with a possible match shows how to
   verify it (compare the folder's `pyproject.toml` project name and repository
-  URL with the registry pack).
+  URL with the ComfyUI Manager pack).
 - **Notes, ignore and pin (local only):** each open row has a short note box,
   **Pin** and **Ignore** tiles. A note shows a **note** badge on the row. An
   ignored folder is hidden from the lists; the **Ignored** chip shows ignored
@@ -512,11 +516,11 @@ leaves the previous `data/latest.json` in place and reports `error`.
   manual folders. The History counter counts saved records. The tab shows
   recent checks, how long a git update or a newer manual version has been
   waiting, git nodes that moved from update available to up to date, manual
-  folders that moved from registry newer to same or local newer, registry match
+  folders that moved from newer version to same or local newer, ComfyUI Manager match
   and version state changes for manual folders, and how often each git node
   failed its remote check. History is not part of Export JSON. Open git rows
   also show a waiting hint and an error count; open manual rows show a waiting
-  hint for a newer registry version.
+  hint for a newer version in ComfyUI Manager.
 - **Export JSON** downloads the current result.
 - Notes section at the bottom explains every status and the limits.
 - Tab is reflected in the URL hash (`#all`, `#git`, `#manager`, `#manual`, `#changes`, `#history`).
@@ -528,15 +532,15 @@ leaves the previous `data/latest.json` in place and reports `error`.
   the update. Use the repo link in a row for details.
 - `git ls-remote` cannot tell if a new remote commit conflicts with local
   changes. The UI warns when a folder is dirty.
-- The registry list is only as fresh as Manager's cache. A very new or
+- The ComfyUI Manager pack list is only as fresh as its cache. A very new or
   unpublished pack can be missing until Manager refreshes the cache.
 - Matching is deliberately conservative (folder name, `pyproject.toml`, and
   the git remote URL for git nodes only). A manual folder with an unrelated
   folder name and no `pyproject.toml` match is reported as unmatched.
--   The git registry match is information only. It does not prove that
+-   The git match in ComfyUI Manager is information only. It does not prove that
   Manager installed the folder or that Manager can update it safely.
 - A match by name only can point to a different repository (for example a
-  fork or a copy). Compare the row's repository link with the registry pack
+  fork or a copy). Compare the row's repository link with the ComfyUI Manager pack
   repository. In one full check, about 5 of 137 git matches had a different
   repository; most were the same author with a renamed repository.
 - The checker runs on Windows paths by default but uses `os.path`, so it
@@ -553,7 +557,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
   and the `data/latest.json` content does not change.
 - A pin is matched to the local commit (git) or local version (manual). After
   an update, the pin is stale and the row asks you to pin again or remove it.
-  Manual folders show **Pinned** while pinned, even when no registry pack
+  Manual folders show **Pinned** while pinned, even when no pack in ComfyUI Manager
   matches them. After unpin, the normal status returns.
 - The safety scan is basic. It is a text-pattern search plus an OSV.dev lookup,
   not a security audit. It cannot prove that a node is safe.
@@ -578,7 +582,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
 | Symptom | Check |
 | --- | --- |
 | `error while attempting to bind on address` / port in use | Change **Dashboard port** in Settings (restart the server after), or run once with `--port 8766` and open http://127.0.0.1:8766 |
-| Page shows "No registry cache found" | Start ComfyUI Manager once so it downloads the registry list into `user/__manager/cache`, then refresh |
+| Page shows "No ComfyUI Manager cache found" | Start ComfyUI Manager once so it downloads the pack list into `user/__manager/cache`, then refresh |
 | Many git rows show `Check failed` | Check network access to GitHub, DNS and proxy settings. Open a row to see the exact git error |
 | Check is slow or stuck on a phase | Normal is about 30 seconds. Network timeouts are 30 seconds per repo and run 12 at a time |
 | `python` cannot find the file | Run from an absolute path as shown in Quick start, and use the venv Python |

@@ -51,7 +51,7 @@ const GIT_CHIP_HELP = {
   'local-ahead': 'Remote head is already in your history; you have extra local commits.',
   error: 'The remote could not be read (network or repository problem).',
   'no-remote': 'No origin remote is configured.',
-  registry: 'The folder also matches a pack in the ComfyUI Registry cache.',
+  registry: 'The folder also matches a pack in ComfyUI Manager.',
   dirty: 'The folder has uncommitted changes in tracked files.',
   pinned: 'Nodes that you pinned to a version. Update alerts are muted while the node stays at that version.',
   ignored: 'Nodes that you hid from the lists. They are still checked. Use this chip to see them and show them again.',
@@ -59,21 +59,21 @@ const GIT_CHIP_HELP = {
 
 const MANUAL_CHIP_HELP = {
   all: 'Show every manual folder.',
-  matched: 'The folder matches a pack in the ComfyUI Registry cache.',
+  matched: 'The folder matches a pack in ComfyUI Manager.',
   review: 'A possible match; check the folder by hand before trusting it.',
-  unmatched: 'No matching pack found in the registry cache.',
-  pinned: 'Manual folders that you pinned to a version. “Registry newer” alerts are muted while the version stays the same.',
+  unmatched: 'No matching pack found in ComfyUI Manager.',
+  pinned: 'Manual folders that you pinned to a version. “Newer version” alerts are muted while the version stays the same.',
   ignored: 'Manual folders that you hid from the lists. Use this chip to see them and show them again.',
 };
 
 const VERSION_STATE = {
-  older: ['amber', 'Registry newer'],
+  older: ['amber', 'Newer version'],
   pinned: ['blue', 'Pinned'],
   same: ['green', 'Same as latest'],
   newer: ['blue', 'Local newer'],
   'local-version-unknown': ['grey', 'Local version unknown'],
   review: ['grey', 'Check versions'],
-  unknown: ['grey', 'No registry version'],
+  unknown: ['grey', 'No version in ComfyUI Manager'],
 };
 
 const ICONS = {
@@ -123,14 +123,19 @@ const INFO = {
     body: '<p>Counts git-based folders whose local commit equals the remote branch head.</p><p>The small line under the number shows how many are <strong>local ahead</strong>, <strong>failed</strong>, or have <strong>local changes</strong>.</p><p>Click the card to open <strong>Git nodes</strong> with the <strong>Up to date</strong> filter on.</p>',
   },
   'card-manual-match': {
-    title: 'Registry matches',
+    title: 'ComfyUI Manager matches',
     sub: 'Summary card',
-    body: '<p>Counts non-git folders that match a pack in the ComfyUI Registry cache: ComfyUI Manager installs (a <code>.tracking</code> file) and manual folders.</p><p>A match means ComfyUI Manager can install and update the pack.</p><p>Click the card to open <strong>ComfyUI Manager</strong> with the <strong>Matched</strong> filter on.</p>',
+    body: '<p>Counts non-git folders that match a pack in ComfyUI Manager: ComfyUI Manager installs (a <code>.tracking</code> file) and manual folders.</p><p>A match means ComfyUI Manager can install and update the pack.</p><p>Click the card to open <strong>ComfyUI Manager</strong> with the <strong>Matched</strong> filter on.</p>',
   },
   'card-manual-unmatched': {
-    title: 'No registry match',
+    title: 'Not in ComfyUI Manager',
     sub: 'Summary card',
-    body: '<p>Counts non-git folders that match no pack in the registry cache.</p><p>ComfyUI Manager cannot update these folders. Update them by hand from their source.</p><p>Click the card to open <strong>Manual</strong> with the <strong>No match</strong> filter on.</p>',
+    body: '<p>Counts non-git folders that match no pack in ComfyUI Manager.</p><p>ComfyUI Manager cannot update these folders. Update them by hand from their source.</p><p>Click the card to open <strong>Manual</strong> with the <strong>No match</strong> filter on.</p>',
+  },
+  'card-manual-older': {
+    title: 'Newer versions available',
+    sub: 'Summary card',
+    body: '<p>Counts non-git folders whose local version is older than the latest version in ComfyUI Manager. The small line under the number shows the split between ComfyUI Manager installs and manual folders. Pinned folders are not counted.</p><p>Click the card to open <strong>All nodes</strong> with the <strong>Newer version</strong> filter on.</p>',
   },
   'panel-all': {
     title: 'All nodes',
@@ -140,27 +145,27 @@ const INFO = {
   'panel-git': {
     title: 'Git-based custom nodes',
     sub: 'Git nodes panel',
-    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>ComfyUI Manager</strong> = the folder also matches a ComfyUI Registry pack.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = update in ComfyUI Manager, <strong>Copy icon</strong> = copy the git command.</p>',
+    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = update in ComfyUI Manager, <strong>Copy icon</strong> = copy the git command.</p>',
   },
   'panel-manager': {
     title: 'ComfyUI Manager installs',
     sub: 'ComfyUI Manager panel',
-    body: '<p>Each row is one folder that ComfyUI Manager installed from the registry (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = open ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+    body: '<p>Each row is one folder that ComfyUI Manager installed by ComfyUI Manager (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = open ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
   },
   'panel-manual': {
     title: 'Manual folders',
     sub: 'Manual folders panel',
-    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
   },
   'panel-history': {
     title: 'Check history',
     sub: 'History panel',
-    body: '<p>The dashboard keeps a short record in <code>data/history.json</code> on this computer. It adds a record only when a git node status or a manual folder version changes. The first check is always saved. It keeps the newest 60 records for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked, for each saved change.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Registry newer</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: registry match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
+    body: '<p>The dashboard keeps a short record in <code>data/history.json</code> on this computer. It adds a record only when a git node status or a manual folder version changes. The first check is always saved. It keeps the newest 60 records for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked, for each saved change.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Newer version</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: ComfyUI Manager match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
   },
   'panel-changes': {
     title: 'Changes since last check',
     sub: 'Changes panel',
-    body: '<p>Compares the two newest saved checks. It lists new and removed nodes, git status changes, registry match changes, version state changes and dirty state changes.</p><p>Open <strong>History</strong> to see more than two checks.</p>',
+    body: '<p>Compares the two newest saved checks. It lists new and removed nodes, git status changes, ComfyUI Manager match changes, version state changes and dirty state changes.</p><p>Open <strong>History</strong> to see more than two checks.</p>',
   },
   'ai-assistant': {
     title: 'AI assistant',
@@ -366,7 +371,7 @@ function updateProgress(s) {
     } else if (s.phase === 'scan') {
       text = 'Scanning custom node folders…';
     } else if (s.phase === 'manual') {
-      text = 'Matching folders to the registry…';
+      text = 'Matching folders to ComfyUI Manager…';
     } else if (s.phase === 'done') {
       text = 'Finishing…';
     } else if (s.phase === 'starting') {
@@ -538,7 +543,7 @@ function ngKey(source) {
 }
 
 function manualSummary(group) {
-  const out = { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
+  const out = { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0, older: 0 };
   const items = state.data ? state.data.manual.items : [];
   for (const it of items) {
     if (group && nonGitGroup(it) !== group) continue;
@@ -550,6 +555,7 @@ function manualSummary(group) {
     } else {
       out.unmatched++;
     }
+    if (manualEffective(it) === 'older') out.older++;
     if (pinActive(it.name, it, 'manual')) out.pinned++;
   }
   return out;
@@ -578,7 +584,7 @@ function historyHints(name, kind) {
   if (kind === 'manual') {
     const m = (h.manual || {})[name];
     if (m && m.version_state === 'older' && m.waiting_days > 0) {
-      const versions = m.latest ? ` (local ${esc(m.version || 'unknown')} → registry ${esc(m.latest)})` : '';
+      const versions = m.latest ? ` (local ${esc(m.version || 'unknown')} → latest ${esc(m.latest)})` : '';
       parts.push(hint('warn', 'amber', `<strong>Waiting for a newer version:</strong> ${m.waiting_days} day${m.waiting_days === 1 ? '' : 's'} (since ${esc(fmtDate(m.waiting_since))})${versions}.`));
     }
     return parts;
@@ -597,13 +603,16 @@ function historyHints(name, kind) {
 
 function renderCards(d) {
   const el = $('#cards');
-  let cards;
+  let gitCards;
+  let otherCards;
   if (d) {
     const t = d.totals;
     const gs = gitSummary();
     const ms = manualSummary();
+    const msMgr = manualSummary('manager');
+    const msMan = manualSummary('manual');
     const gc = gs.counts;
-    cards = [
+    gitCards = [
       {
         cls: 'amber', label: 'Git updates available', value: gc['update-available'] || 0,
         sub: `of ${t.git} git nodes${gs.ignored ? ` · ${gs.ignored} ignored` : ''}${gs.pinned ? ` · ${gs.pinned} pinned` : ''}`,
@@ -614,25 +623,35 @@ function renderCards(d) {
         sub: `${gc['local-ahead'] || 0} local ahead · ${gc['error'] || 0} failed · ${gs.dirty} with local changes`,
         tab: 'git', filter: 'up-to-date', help: 'card-git-ok',
       },
+    ];
+    otherCards = [
       {
-        cls: 'blue', label: 'Registry matches', value: ms.matched || 0,
+        cls: 'amber', label: 'Newer versions available', value: ms.older || 0,
+        sub: `${msMgr.older} ComfyUI Manager · ${msMan.older} manual`,
+        tab: 'all', filter: 'older', help: 'card-manual-older',
+      },
+      {
+        cls: 'blue', label: 'ComfyUI Manager matches', value: ms.matched || 0,
         sub: `of ${t.manual + t.manager_registry} non-git folders${ms.review ? ` · ${ms.review} to review` : ''}${ms.ignored ? ` · ${ms.ignored} ignored` : ''}`,
         tab: 'manager', filter: 'matched', help: 'card-manual-match',
       },
       {
-        cls: 'grey', label: 'No registry match', value: ms.unmatched || 0,
+        cls: 'grey', label: 'Not in ComfyUI Manager', value: ms.unmatched || 0,
         sub: 'Manager cannot update these', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched',
       },
     ];
   } else {
-    cards = [
+    gitCards = [
       { cls: 'amber', label: 'Git updates available', value: '–', sub: 'No data yet', tab: 'git', filter: 'update-available', help: 'card-git-updates' },
       { cls: 'green', label: 'Git nodes up to date', value: '–', sub: 'No data yet', tab: 'git', filter: 'up-to-date', help: 'card-git-ok' },
-      { cls: 'blue', label: 'Registry matches', value: '–', sub: 'No data yet', tab: 'manager', filter: 'matched', help: 'card-manual-match' },
-      { cls: 'grey', label: 'No registry match', value: '–', sub: 'No data yet', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched' },
+    ];
+    otherCards = [
+      { cls: 'amber', label: 'Newer versions available', value: '–', sub: 'No data yet', tab: 'all', filter: 'older', help: 'card-manual-older' },
+      { cls: 'blue', label: 'ComfyUI Manager matches', value: '–', sub: 'No data yet', tab: 'manager', filter: 'matched', help: 'card-manual-match' },
+      { cls: 'grey', label: 'Not in ComfyUI Manager', value: '–', sub: 'No data yet', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched' },
     ];
   }
-  el.innerHTML = cards.map((c) => `
+  const cardHtml = (c) => `
     <div class="card ${c.cls}">
       <button type="button" class="card-main" data-tab="${c.tab}" data-filter="${c.filter}" ${d ? '' : 'disabled'}>
         <span class="card-label">${esc(c.label)}</span>
@@ -640,6 +659,15 @@ function renderCards(d) {
         <span class="card-sub">${esc(c.sub)}</span>
       </button>
       <button type="button" class="q-btn card-q" data-help="${c.help}" title="What is this card?" aria-label="About this card: ${esc(c.label)}">?</button>
+    </div>`;
+  const groups = [
+    { key: 'git', title: 'Git nodes', grow: 2, cards: gitCards },
+    { key: 'other', title: 'ComfyUI Manager and manual folders', grow: 3, cards: otherCards },
+  ];
+  el.innerHTML = groups.map((g) => `
+    <div class="card-group ${g.key}" style="flex-grow:${g.grow}">
+      <h3 class="card-group-title">${esc(g.title)}</h3>
+      <div class="cards">${g.cards.map(cardHtml).join('')}</div>
     </div>`).join('');
 }
 
@@ -794,7 +822,7 @@ function gitDetail(it) {
   }
   const reg = it.registry;
   if (reg && reg.pack) {
-    actions.push(tile({ icon: 'registry', title: `Pack ${reg.pack.id}`, sub: `Registry latest ${reg.pack.version || 'unknown'} · click to copy id`, copy: reg.pack.id }));
+    actions.push(tile({ icon: 'registry', title: `Pack ${reg.pack.id}`, sub: `Latest version ${reg.pack.version || 'unknown'} · click to copy id`, copy: reg.pack.id }));
   }
   // Safety scan tile
   actions.push(tile({ icon: 'warn', title: 'Safety scan', sub: 'AI security review', action: 'safety-review:' + it.name }));
@@ -839,8 +867,8 @@ function gitDetail(it) {
     const ev = reg.evidence || [];
     parts.push(`
       <div class="detail-block registry-block">
-                 <div class="info-line"><span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span> <code>${esc(p.id)}</code> (${esc(p.name || p.id)}) · registry latest <code>${esc(p.version || 'unknown')}</code></div>
-        ${ev.length ? `<details class="why"><summary>Why it matches the registry (${ev.length})</summary><ul class="evidence-list">${ev.map((e) => `<li>${esc(e)}</li>`).join('')}</ul><p class="detail-note">Information only. The status still comes from git.</p></details>` : ''}
+                 <div class="info-line"><span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span> <code>${esc(p.id)}</code> (${esc(p.name || p.id)}) · latest version <code>${esc(p.version || 'unknown')}</code></div>
+        ${ev.length ? `<details class="why"><summary>Why it matches in ComfyUI Manager (${ev.length})</summary><ul class="evidence-list">${ev.map((e) => `<li>${esc(e)}</li>`).join('')}</ul><p class="detail-note">Information only. The status still comes from git.</p></details>` : ''}
       </div>`);
   }
 
@@ -975,12 +1003,12 @@ function manualRow(it, source = 'manual') {
   let badge;
   if (!it.matched) badge = '<span class="badge grey">No match</span>';
   else if (it.confidence === 'review') badge = '<span class="badge amber">Possible match</span>';
-  else badge = '<span class="badge green">Registry match</span>';
+  else badge = '<span class="badge green">Matched</span>';
 
   const repoUrl = pack ? safeUrl(pack.repository) : '';
   const evidence = it.evidence && it.evidence.length
     ? it.evidence[0]
-    : (it.matched ? '' : 'No pack in the registry cache has this name or repository.');
+    : (it.matched ? '' : 'No pack in ComfyUI Manager has this name or repository.');
   const v = VERSION_STATE[ignored ? it.version_state : manualEffective(it)];
   const versionBadge = v ? `<span class="badge ${v[0]}">${esc(v[1])}</span>` : '<span class="muted">–</span>';
 
@@ -1016,7 +1044,7 @@ function manualDetail(it, source = 'manual') {
 
   if (repoUrl) actions.push(tile({ icon: 'ai', title: 'Ask AI about this update', sub: shortRepo(repoUrl), action: 'ai-review:' + it.name }));
   if (it.matched && pack) {
-    actions.push(tile({ icon: 'registry', title: `Pack ${pack.id}`, sub: `Registry latest ${pack.version || 'unknown'} · click to copy id`, copy: pack.id }));
+    actions.push(tile({ icon: 'registry', title: `Pack ${pack.id}`, sub: `Latest version ${pack.version || 'unknown'} · click to copy id`, copy: pack.id }));
     if (it.confidence !== 'review') {
       actions.push(tile({ icon: 'comfy', title: 'Install in ComfyUI', sub: 'Manager → Custom Nodes → Install', href: comfyUrl() || undefined }));
     }
@@ -1028,7 +1056,7 @@ function manualDetail(it, source = 'manual') {
     if (pin && !pinOn) {
       actions.push(tile({ icon: 'pin', title: 'Pin again at this version', sub: `Old pin: ${pinLabel(pin)}`, action: 'pin:' + it.name }));
     } else if (!pin) {
-      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute “Registry newer” alerts while the folder stays at ${esc((local.version || 'unknown'))}`, action: 'pin:' + it.name }));
+      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute “Newer version” alerts while the folder stays at ${esc((local.version || 'unknown'))}`, action: 'pin:' + it.name }));
     }
     if (pin) actions.push(tile({ icon: 'pin', title: 'Remove pin', sub: `Pinned at ${pinLabel(pin)}`, action: 'unpin:' + it.name }));
     actions.push(tile({ icon: 'eyeOff', title: 'Ignore this folder', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
@@ -1042,7 +1070,7 @@ function manualDetail(it, source = 'manual') {
   if (pin && !pinOn) {
     parts.push(hint('warn', 'amber', `The pin is for ${esc(pinLabel(pin))}, but the local version is now ${esc((local.version || 'unknown'))}. Pin again or remove the pin.`));
   } else if (pinOn && it.version_state === 'older') {
-    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The “Registry newer” alert is muted. Remove the pin to see it again.`));
+    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The “Newer version” alert is muted. Remove the pin to see it again.`));
   } else if (pinOn) {
     parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. Remove the pin to clear this status.`));
   }
@@ -1050,9 +1078,9 @@ function manualDetail(it, source = 'manual') {
     parts.push(hint('warn', 'grey', 'This folder is on your ignore list. It is hidden from the lists. Use the Show this folder again tile to undo.'));
   }
   if (!it.matched) {
-    parts.push(`<div class="callout grey"><strong>No registry pack found.</strong> ComfyUI Manager cannot update this folder. Update it by hand from its source.</div>`);
+    parts.push(`<div class="callout grey"><strong>No matching pack in ComfyUI Manager.</strong> ComfyUI Manager cannot update this folder. Update it by hand from its source.</div>`);
   } else if (it.confidence === 'review') {
-    parts.push('<div class="callout amber"><strong>Possible match. Check it first.</strong> Compare the folder’s <code>pyproject.toml</code> project name and repository URL with the registry pack. If they differ, this is not the same node.</div>');
+    parts.push('<div class="callout amber"><strong>Possible match. Check it first.</strong> Compare the folder’s <code>pyproject.toml</code> project name and repository URL with the ComfyUI Manager pack. If they differ, this is not the same node.</div>');
 } else {
     parts.push(p === 'manager'
       ? '<div class="callout blue"><strong>ComfyUI Manager installed this pack.</strong> Use ComfyUI Manager to update it.</div>'
@@ -1076,8 +1104,8 @@ function manualDetail(it, source = 'manual') {
       <div><span class="k">Path</span><button class="link-btn" type="button" data-action="open-folder:${esc(it.path)}"><code>${esc(it.path)}</code></button></div>
       <div><span class="k">Folder size</span>${esc(humanSize(it.size_bytes || 0))}</div>
       <div><span class="k">Manager state now</span>${mgrText}</div>
-      ${pack ? `<div><span class="k">Registry pack</span><code>${esc(pack.id)}</code> · latest <code>${esc(pack.version || 'unknown')}</code></div>` : ''}
-      ${pack ? `<div><span class="k">Registry repository</span>${repoUrl ? `<a href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer">${esc(pack.repository)}</a>` : esc(pack.repository || '–')}</div>` : ''}
+      ${pack ? `<div><span class="k">Pack</span><code>${esc(pack.id)}</code> · latest <code>${esc(pack.version || 'unknown')}</code></div>` : ''}
+      ${pack ? `<div><span class="k">Repository</span>${repoUrl ? `<a href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer">${esc(pack.repository)}</a>` : esc(pack.repository || '–')}</div>` : ''}
       ${local.project_name ? `<div><span class="k">pyproject.toml</span>name <code>${esc(local.project_name)}</code>${local.version ? ` · version <code>${esc(local.version)}</code>` : ''}</div>` : ''}
     </div>`);
 
@@ -1104,9 +1132,9 @@ function renderManual(source = 'manual') {
       const ageDays = (Date.now() - new Date(reg.cache_mtime).getTime()) / 86400000;
       if (ageDays > 7) stale = ` <span class="badge amber">${Math.floor(ageDays)} days old — open ComfyUI Manager to refresh</span>`;
     }
-    note.innerHTML = `<strong>Registry cache:</strong> ${Number(reg.pack_count).toLocaleString()} packs · cached ${esc(fmtTime(reg.cache_mtime))}${stale} · <span class="muted">Matches use folder name and <code>pyproject.toml</code> only.</span>`;
+    note.innerHTML = `<strong>ComfyUI Manager cache:</strong> ${Number(reg.pack_count).toLocaleString()} packs · cached ${esc(fmtTime(reg.cache_mtime))}${stale} · <span class="muted">Matches use folder name and <code>pyproject.toml</code> only.</span>`;
   } else {
-    note.innerHTML = '<strong>No registry cache found.</strong> Start ComfyUI Manager once so it downloads the registry list, then refresh this page.';
+    note.innerHTML = '<strong>No ComfyUI Manager cache found.</strong> Start ComfyUI Manager once so it downloads the pack list, then refresh this page.';
   }
   const rows = manualFiltered(p);
   const groupTotal = state.data.manual.items.filter((it) => nonGitGroup(it) === p).length;
@@ -1134,14 +1162,16 @@ function allItems() {
 
 function renderAllChips() {
   const items = allItems();
-  const counts = { all: 0, git: 0, manager: 0, manual: 0, ignored: 0 };
+  const counts = { all: 0, git: 0, manager: 0, manual: 0, older: 0, ignored: 0 };
   for (const { it, source } of items) {
     if (isIgnored(it.name)) { counts.ignored++; continue; }
     counts.all++;
     counts[source]++;
+    if (source !== 'git' && manualEffective(it) === 'older') counts.older++;
   }
   const chips = [['all', 'All', counts.all]];
   for (const key of ['git', 'manager', 'manual']) chips.push([key, ALL_SOURCE_LABEL[key], counts[key]]);
+  if (counts.older) chips.push(['older', 'Newer version', counts.older]);
   if (counts.ignored) chips.push(['ignored', 'Ignored', counts.ignored]);
   if (!chips.some(([key]) => key === state.allFilter)) state.allFilter = 'all';
   const el = $('#all-chips');
@@ -1208,11 +1238,14 @@ function renderAllNodes() {
   const q = state.allQuery.trim().toLowerCase();
   const rows = allItems().filter(({ it, source }) => {
     const ignored = isIgnored(it.name);
-    if (state.allFilter === 'ignored') {
+    const filter = state.allFilter;
+    if (filter === 'ignored') {
       if (!ignored) return false;
     } else {
       if (ignored) return false;
-      if (state.allFilter !== 'all' && source !== state.allFilter) return false;
+      if (filter === 'older') {
+        if (source === 'git' || manualEffective(it) !== 'older') return false;
+      } else if (filter !== 'all' && source !== filter) return false;
     }
     if (!q) return true;
     const pack = (source === 'git' ? (it.registry && it.registry.pack) : it.pack) || {};
@@ -1279,7 +1312,7 @@ function renderChanges() {
   parts.push(section('New nodes', ch.new_nodes, (n) => `<li class="change-new">+ ${esc(n)}</li>`));
   parts.push(section('Removed nodes', ch.removed_nodes, (n) => `<li class="change-removed">− ${esc(n)}</li>`));
   parts.push(section('Git status changes', ch.git_status_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
-  parts.push(section('Registry match changes', ch.registry_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
+  parts.push(section('ComfyUI Manager match changes', ch.registry_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
   parts.push(section('Version state changes', ch.version_state_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
   parts.push(section('Dirty state changes', ch.dirty_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${c.old ? 'dirty' : 'clean'} → ${c.new ? 'dirty' : 'clean'}</li>`));
 
@@ -1343,7 +1376,7 @@ function renderHistory() {
     parts.push(`<div class="changes-section"><h3>Waiting updates <span class="chip-count">${waiting.length}</span></h3><ul class="changes-list">${waiting.map((n) => {
       const since = n.waiting_since ? ` (since ${esc(fmtDate(n.waiting_since))})` : '';
       if (n.kind === 'manual') {
-        return `<li><strong>${esc(n.name)}</strong> (manual folder): registry newer, local <code>${esc(n.version || 'unknown')}</code> → registry <code>${esc(n.latest || 'unknown')}</code> · waiting ${esc(historyDays(n))}${since}</li>`;
+        return `<li><strong>${esc(n.name)}</strong> (manual folder): newer version, local <code>${esc(n.version || 'unknown')}</code> → ComfyUI Manager <code>${esc(n.latest || 'unknown')}</code> · waiting ${esc(historyDays(n))}${since}</li>`;
       }
       return `<li><strong>${esc(n.name)}</strong> (git node): waiting ${esc(historyDays(n))}${since}</li>`;
     }).join('')}</ul></div>`);
@@ -1355,7 +1388,7 @@ function renderHistory() {
   if (updated.length) {
     parts.push(`<div class="changes-section"><h3>Recently updated <span class="chip-count">${updated.length}</span></h3><ul class="changes-list">${updated.slice(0, 20).map((u) => {
       if (u.kind === 'manual') {
-        const detail = `local <code>${esc(u.old_version || 'unknown')}</code> → <code>${esc(u.new_version || 'unknown')}</code>${u.latest ? `, registry <code>${esc(u.latest)}</code>` : ''}`;
+        const detail = `local <code>${esc(u.old_version || 'unknown')}</code> → <code>${esc(u.new_version || 'unknown')}</code>${u.latest ? `, latest <code>${esc(u.latest)}</code>` : ''}`;
         return `<li><strong>${esc(u.name)}</strong> (manual folder): ${esc(historyStateLabel(u.from))} → ${esc(historyStateLabel(u.to))} at ${esc(fmtTime(u.at))} (${detail})</li>`;
       }
       const heads = (u.old_head && u.new_head && u.old_head !== u.new_head)
@@ -1371,17 +1404,17 @@ function renderHistory() {
   if (mchanges.length) {
     parts.push(`<div class="changes-section"><h3>Manual install changes <span class="chip-count">${mchanges.length}</span></h3><ul class="changes-list">${mchanges.slice(0, 30).map((c) => {
       if (c.field === 'match') {
-        const from = c.from === 'matched' ? 'registry match' : 'no registry match';
-        const to = c.to === 'matched' ? 'registry match' : 'no registry match';
+        const from = c.from === 'matched' ? 'ComfyUI Manager match' : 'not in ComfyUI Manager';
+        const to = c.to === 'matched' ? 'ComfyUI Manager match' : 'not in ComfyUI Manager';
         return `<li><strong>${esc(c.name)}</strong>: ${esc(from)} → ${esc(to)} at ${esc(fmtTime(c.at))}</li>`;
       }
       const versions = `local <code>${esc(c.old_version || 'unknown')}</code> → <code>${esc(c.new_version || 'unknown')}</code>`;
       const reg = (c.old_latest || c.new_latest)
-        ? `, registry <code>${esc(c.old_latest || 'unknown')}</code> → <code>${esc(c.new_latest || 'unknown')}</code>` : '';
+        ? `, latest <code>${esc(c.old_latest || 'unknown')}</code> → <code>${esc(c.new_latest || 'unknown')}</code>` : '';
       return `<li><strong>${esc(c.name)}</strong>: ${esc(historyStateLabel(c.from))} → ${esc(historyStateLabel(c.to))} at ${esc(fmtTime(c.at))} (${versions}${reg})</li>`;
     }).join('')}</ul></div>`);
   } else {
-    parts.push('<div class="changes-section"><h3>Manual install changes</h3><p class="muted">No registry match or version state change for manual folders in the saved checks.</p></div>');
+    parts.push('<div class="changes-section"><h3>Manual install changes</h3><p class="muted">No ComfyUI Manager match or version state change for manual folders in the saved checks.</p></div>');
   }
 
   const failing = gitNodes.filter((n) => n.error_count > 0)
@@ -1851,7 +1884,7 @@ function fillSettings(s, candidates) {
   let tone = '';
   if (info.ok) {
     notes.push(`Found ${info.custom_nodes} node folders.`);
-    notes.push(info.has_registry_cache ? 'Manager registry cache found.' : 'No Manager registry cache in this folder.');
+    notes.push(info.has_registry_cache ? 'ComfyUI Manager cache found.' : 'No ComfyUI Manager cache in this folder.');
     tone = info.has_registry_cache ? 'ok' : 'warn';
   } else if (s.data_dir) {
     notes.push('custom_nodes was not found in this folder.');
@@ -1968,7 +2001,7 @@ async function validateSettings() {
     });
     if (info.ok) {
       settingsHint(hint,
-        `Found ${info.custom_nodes} node folders. ${info.has_registry_cache ? 'Manager registry cache found.' : 'No Manager registry cache in this folder.'}`,
+        `Found ${info.custom_nodes} node folders. ${info.has_registry_cache ? 'ComfyUI Manager cache found.' : 'No ComfyUI Manager cache in this folder.'}`,
         info.has_registry_cache ? 'ok' : 'warn');
     } else {
       settingsHint(hint, 'custom_nodes was not found in this folder.', 'err');
@@ -2454,6 +2487,12 @@ function bindEvents() {
       $('#git-search').value = '';
       renderGitChips();
       renderGit();
+    } else if (tab === 'all') {
+      state.allFilter = filter;
+      state.allQuery = '';
+      const searchEl = $('#all-search');
+      if (searchEl) searchEl.value = '';
+      renderAllNodes();
     } else {
       const p = ngKey(tab);
       state[p + 'Filter'] = filter;

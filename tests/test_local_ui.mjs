@@ -167,7 +167,7 @@ test('manual folders show Pinned while pinned and go back to their version statu
 
   let older = run('manualRow(state.data.manual.items[0])');
   let unmatched = run('manualRow(state.data.manual.items[1])');
-  assert.match(older, /Registry newer/);
+  assert.match(older, /Newer version/);
   assert.doesNotMatch(older, /badge blue">Pinned</);
   assert.doesNotMatch(unmatched, /badge blue">Pinned</);
 
@@ -175,7 +175,7 @@ test('manual folders show Pinned while pinned and go back to their version statu
   assert.equal(run('manualEffective(state.data.manual.items[0])'), 'pinned');
   older = run('manualRow(state.data.manual.items[0])');
   assert.match(older, /badge blue">Pinned</);
-  assert.doesNotMatch(older, /Registry newer/);
+  assert.doesNotMatch(older, /Newer version/);
   assert.match(run('manualDetail(state.data.manual.items[0])'), /Remove pin/);
   assert.match(run('manualDetail(state.data.manual.items[0])'), /Pinned at 1\.0\.0/);
 
@@ -196,7 +196,7 @@ test('manual folders show Pinned while pinned and go back to their version statu
   await run('unpinNode("ManualOlder")');
   assert.equal(run('manualEffective(state.data.manual.items[0])'), 'older');
   older = run('manualRow(state.data.manual.items[0])');
-  assert.match(older, /Registry newer/);
+  assert.match(older, /Newer version/);
   assert.doesNotMatch(older, /badge blue">Pinned</);
   assert.doesNotMatch(run('manualDetail(state.data.manual.items[0])'), /Pinned at 1\.0\.0/);
 

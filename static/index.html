@@ -37,7 +37,7 @@
     <button id="help-btn" class="btn" type="button" aria-haspopup="dialog" aria-controls="help-modal">Help</button>
     <button id="settings-btn" class="btn" type="button" aria-haspopup="dialog" aria-controls="settings-modal" title="ComfyUI folder, ComfyUI port and dashboard port. Auto-detect or edit them here.">Settings</button>
     <button id="export-btn" class="btn" type="button" disabled title="Download the current check result as a JSON file (comfyui-node-check-YYYY-MM-DD.json). Use it to share or archive the data.">Export JSON</button>
-    <button id="refresh-btn" class="btn primary" type="button" title="Run a new check now. It scans custom_nodes again (added or removed folders), compares each git node with its remote, reads the registry cache again, and saves data/latest.json. Read-only. Takes about 20 seconds.">Refresh checks</button>
+    <button id="refresh-btn" class="btn primary" type="button" title="Run a new check now. It scans custom_nodes again (added or removed folders), compares each git node with its remote, reads the ComfyUI Manager cache again, and saves data/latest.json. Read-only. Takes about 20 seconds.">Refresh checks</button>
   </div>
 </header>
 
@@ -48,7 +48,7 @@
 <div id="error-banner" class="banner-error hidden" role="alert"></div>
 
 <main class="page">
-  <section id="cards" class="cards" aria-label="Summary"></section>
+  <section id="cards" class="cards-wrap" aria-label="Summary"></section>
 
   <div class="tabs-row">
     <div class="tabs" role="tablist" aria-label="Sections">
@@ -77,7 +77,7 @@
     <div class="table-wrap">
       <table class="data-table" id="all-table">
         <thead>
-          <tr><th>Folder</th><th>Source</th><th>Status</th><th>Local</th><th>Registry latest</th><th>Registry pack</th><th>Repository</th></tr>
+          <tr><th>Folder</th><th>Source</th><th>Status</th><th>Local</th><th>Latest version</th><th>Pack</th><th>Repository</th></tr>
         </thead>
         <tbody id="all-body"></tbody>
       </table>
@@ -102,8 +102,8 @@
           <option value="name">Name (A–Z)</option>
           <option value="recent">Recent local commit</option>
           <option value="size">Folder size (largest first)</option>
-          <option value="downloads">Registry downloads (most first)</option>
-          <option value="stars">Registry stars (most first)</option>
+          <option value="downloads">Pack downloads (most first)</option>
+          <option value="stars">Pack stars (most first)</option>
         </select>
       </label>
     </div>
@@ -111,7 +111,7 @@
       <table class="data-table" id="git-table">
         <thead>
           <tr>
-            <th class="num" title="Registry downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Registry stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Status</th><th>Branch</th><th>Last local commit</th><th>Last remote commit</th><th>Remote</th>
+            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Status</th><th>Branch</th><th>Last local commit</th><th>Last remote commit</th><th>Remote</th>
           </tr>
         </thead>
         <tbody id="git-body"></tbody>
@@ -123,7 +123,7 @@
   <section id="panel-manager" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-manager">
     <div class="panel-head">
       <h2>ComfyUI Manager installs <button class="q-btn" type="button" data-help="panel-manager" title="About this panel" aria-label="About the ComfyUI Manager panel">?</button></h2>
-      <p class="panel-sub">Folders that ComfyUI Manager installed from the registry (a <code>.tracking</code> file, no <code>.git</code> folder). Each row is compared with the ComfyUI Registry cache.</p>
+      <p class="panel-sub">Folders that ComfyUI Manager installed (a <code>.tracking</code> file, no <code>.git</code> folder). Each row is compared with the pack list that ComfyUI Manager keeps.</p>
     </div>
     <div class="notice" id="manager-note"></div>
     <div class="toolbar">
@@ -136,10 +136,10 @@
         <select id="manager-sort">
           <option value="matched-first">Matches first</option>
           <option value="name">Name (A–Z)</option>
-          <option value="version-first">Registry newer first</option>
+          <option value="version-first">Newer version first</option>
           <option value="size">Folder size (largest first)</option>
-          <option value="downloads">Registry downloads (most first)</option>
-          <option value="stars">Registry stars (most first)</option>
+          <option value="downloads">Pack downloads (most first)</option>
+          <option value="stars">Pack stars (most first)</option>
         </select>
       </label>
     </div>
@@ -150,7 +150,7 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="num" title="Registry downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Registry stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Registry pack</th><th>Registry latest</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
+            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Pack</th><th>Latest version</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
           </tr>
         </thead>
         <tbody id="manager-body"></tbody>
@@ -162,7 +162,7 @@
   <section id="panel-manual" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-manual">
     <div class="panel-head">
       <h2>Manual folders <button class="q-btn" type="button" data-help="panel-manual" title="About this panel" aria-label="About the manual panel">?</button></h2>
-      <p class="panel-sub">Folders with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the ComfyUI Registry cache.</p>
+      <p class="panel-sub">Folders with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the pack list that ComfyUI Manager keeps.</p>
     </div>
     <div class="notice" id="manual-note"></div>
     <div class="toolbar">
@@ -175,10 +175,10 @@
         <select id="manual-sort">
           <option value="matched-first">Matches first</option>
           <option value="name">Name (A–Z)</option>
-          <option value="version-first">Registry newer first</option>
+          <option value="version-first">Newer version first</option>
           <option value="size">Folder size (largest first)</option>
-          <option value="downloads">Registry downloads (most first)</option>
-          <option value="stars">Registry stars (most first)</option>
+          <option value="downloads">Pack downloads (most first)</option>
+          <option value="stars">Pack stars (most first)</option>
         </select>
       </label>
     </div>
@@ -189,7 +189,7 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="num" title="Registry downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Registry stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Registry pack</th><th>Registry latest</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
+            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Pack</th><th>Latest version</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
           </tr>
         </thead>
         <tbody id="manual-body"></tbody>
@@ -201,7 +201,7 @@
   <section id="panel-changes" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-changes">
     <div class="panel-head">
       <h2>Changes since last check <button class="q-btn" type="button" data-help="panel-changes" title="About this panel" aria-label="About the changes panel">?</button></h2>
-      <p class="panel-sub">What changed between the last two checks. New and removed nodes, status changes, and registry match changes.</p>
+      <p class="panel-sub">What changed between the last two checks. New and removed nodes, status changes, and ComfyUI Manager match changes.</p>
     </div>
     <div id="changes-body" class="changes-body"></div>
   </section>
@@ -225,15 +225,15 @@
         <li><strong>Check failed</strong> — the remote could not be read (for example, the repository was removed or renamed, or the network failed). Open the row to see the error.</li>
         <li>The check runs <code>git ls-remote</code> only. It does not fetch or pull, and it changes no files. Local changes (dirty files) are shown, but they do not hide an update.</li>
         <li>Detached HEAD folders are compared with the remote default branch. <code>git pull</code> does not update them.</li>
-        <li><strong>ComfyUI Manager</strong> — the folder matches a pack in the ComfyUI Registry cache. The row shows an <strong>ComfyUI Manager</strong> badge, and the detail row shows the pack id, the registry latest version and the evidence. This is information only: the status still comes from git. Use the <strong>ComfyUI Manager</strong> chip to show only these nodes.</li>
+        <li><strong>ComfyUI Manager</strong> — the folder matches a pack in ComfyUI Manager. The row shows an <strong>ComfyUI Manager</strong> badge, and the detail row shows the pack id, the latest version in ComfyUI Manager and the evidence. This is information only: the status still comes from git. Use the <strong>ComfyUI Manager</strong> chip to show only these nodes.</li>
       </ul>
       <h3>ComfyUI Manager and Manual</h3>
       <ul>
-        <li><strong>ComfyUI Manager</strong> lists folders that ComfyUI Manager installed from the registry. They have a <code>.tracking</code> file and no <code>.git</code> folder.</li>
+        <li><strong>ComfyUI Manager</strong> lists folders that ComfyUI Manager installed. They have a <code>.tracking</code> file and no <code>.git</code> folder.</li>
         <li><strong>Manual</strong> lists folders with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these.</li>
-        <li>A match comes from the folder name or <code>pyproject.toml</code> (project name and repository URL), compared with the ComfyUI Registry cache that ComfyUI-Manager keeps. README links are not used, because they often point to other packs.</li>
-        <li>Manager's own state tags manual folders as <code>cnr</code> with version <code>unknown</code>. That label is not a registry match; it only means the folder has no <code>.tracking</code> file.</li>
-        <li>The registry cache is refreshed by ComfyUI-Manager. If a pack is very new or unpublished, it may be missing from the cache.</li>
+        <li>A match comes from the folder name or <code>pyproject.toml</code> (project name and repository URL), compared with the pack list that ComfyUI Manager keeps. README links are not used, because they often point to other packs.</li>
+        <li>Manager's own state tags manual folders as <code>cnr</code> with version <code>unknown</code>. That label is not a match in ComfyUI Manager; it only means the folder has no <code>.tracking</code> file.</li>
+        <li>ComfyUI Manager refreshes the pack list. If a pack is very new or unpublished, it may be missing from the list.</li>
       </ul>
       <h3>Local notes, ignore list, pins and history</h3>
       <ul>
@@ -264,8 +264,8 @@
         <p>This page checks your ComfyUI custom nodes without changing them. It finds these things:</p>
         <ul>
           <li><strong>Git updates:</strong> git-based nodes whose remote repository has a newer commit.</li>
-          <li><strong>Registry matches for git nodes:</strong> git nodes that also match a ComfyUI Registry pack. The row shows an <strong>ComfyUI Manager</strong> badge with the pack id and latest version. The git status does not change.</li>
-          <li><strong>Registry matches:</strong> folders that match a ComfyUI Registry pack. The <strong>ComfyUI Manager</strong> tab shows registry installs (a <code>.tracking</code> file). The <strong>Manual</strong> tab shows folders with no <code>.git</code> and no <code>.tracking</code> file.</li>
+          <li><strong>ComfyUI Manager matches for git nodes:</strong> git nodes that also match a pack in ComfyUI Manager. The row shows an <strong>ComfyUI Manager</strong> badge with the pack id and latest version. The git status does not change.</li>
+          <li><strong>ComfyUI Manager matches:</strong> folders that match a pack in ComfyUI Manager. The <strong>ComfyUI Manager</strong> tab shows installs from ComfyUI Manager (a <code>.tracking</code> file). The <strong>Manual</strong> tab shows folders with no <code>.git</code> and no <code>.tracking</code> file.</li>
         </ul>
         <p class="help-note">All checks are read-only. The tool never fetches, pulls, installs, removes or edits a node folder.</p>
       </section>
@@ -293,25 +293,25 @@
           <dt>Starting the dashboard</dt>
           <dd>Double-click <code>start-dashboard.bat</code> in the <code>node-updates</code> folder. It starts the server and opens this page. Close the window to stop it.</dd>
           <dt>Summary cards</dt>
-          <dd>Four totals: git updates available, git nodes up to date, non-git installs with a registry match, and non-git installs with no match. Each card is a shortcut to its list.</dd>
+          <dd>Five totals: git updates available, git nodes up to date, non-git folders with a newer version in ComfyUI Manager, non-git installs that match a ComfyUI Manager pack, and non-git installs with no match. Each card is a shortcut to its list.</dd>
           <dt>Tabs</dt>
-          <dd><strong>All nodes</strong> lists every custom node folder in one table: git nodes, ComfyUI Manager installs and manual folders. Click a row to open it in its own tab. <strong>Git nodes</strong> lists git-based folders. <strong>ComfyUI Manager</strong> lists folders that ComfyUI Manager installed from the registry (a <code>.tracking</code> file). <strong>Manual</strong> lists folders that have no <code>.git</code> folder and no <code>.tracking</code> file.</dd>
+          <dd><strong>All nodes</strong> lists every custom node folder in one table: git nodes, ComfyUI Manager installs and manual folders. Click a row to open it in its own tab. <strong>Git nodes</strong> lists git-based folders. <strong>ComfyUI Manager</strong> lists folders that ComfyUI Manager installed (a <code>.tracking</code> file). <strong>Manual</strong> lists folders that have no <code>.git</code> folder and no <code>.tracking</code> file.</dd>
           <dt>Search, filter chips and sort</dt>
           <dd>The list tabs have a search box and chips that filter the rows. Git nodes, ComfyUI Manager and Manual also have a sort menu. The table count below the table shows how many rows are visible.</dd>
           <dt>Tables and detail rows</dt>
-          <dd>The table shows the short result for each node. Click a row to see details: action tiles, paths, commits, warnings and match evidence. In the Git nodes tab, the detail row also shows registry pack information when the folder matches a registry pack.</dd>
+          <dd>The table shows the short result for each node. Click a row to see details: action tiles, paths, commits, warnings and match evidence. In the Git nodes tab, the detail row also shows pack information from ComfyUI Manager when the folder matches one.</dd>
           <dt>Action tiles</dt>
-          <dd>Each open row starts with tiles that show the possible actions. <strong>GitHub icon</strong> = open the repository in your browser. <strong>ComfyUI icon</strong> = do the step in ComfyUI Manager. <strong>Copy icon</strong> = copy a terminal command. <strong>Box icon</strong> = registry pack id, click to copy. <strong>Shield icon</strong> = safety tools: run pip-audit and bandit checks (no files are changed).</dd>
+          <dd>Each open row starts with tiles that show the possible actions. <strong>GitHub icon</strong> = open the repository in your browser. <strong>ComfyUI icon</strong> = do the step in ComfyUI Manager. <strong>Copy icon</strong> = copy a terminal command. <strong>Box icon</strong> = pack id, click to copy. <strong>Shield icon</strong> = safety tools: run pip-audit and bandit checks (no files are changed).</dd>
           <dt>AI assistant</dt>
           <dd>Optional. Enable it in <strong>Settings</strong>, choose <strong>Local</strong> or <strong>Online</strong>, test the connection, then pick a model. Use the floating chat button or the review action on a node. A review shows <strong>System facts (from git)</strong> first, then the AI fields: changes, risk, recommendation, reason, conflicts, evidence and limits. The server checks the recommendation against git facts and lists its checks under <strong>System checks</strong>. Open <strong>Message sent to the AI model</strong> to see the exact system and user text that was sent. The round <strong>?</strong> next to the section explains what data is sent to the model. <strong>Temperature</strong> and <strong>Max tokens</strong> control reply style and length.</dd>
           <dt>Notes, Ignore and Pin</dt>
           <dd>Open a row to add a short note, ignore the folder, or pin it to its current version. A note shows a <strong>note</strong> badge on the row. An ignored folder is hidden from the lists; the <strong>Ignored</strong> chip shows it so you can bring it back. A pin mutes the update alert while the folder stays at the same version; the <strong>Pinned</strong> chip shows all pins so you can remove them. All three are saved in <code>config.json</code> and are not part of Export JSON.</dd>
           <dt>History tab</dt>
-          <dd>Shows the last saved checks for git nodes and manual folders: how long a git update or a newer manual version has been waiting, which git nodes moved from update available to up to date, which manual folders moved from registry newer to same or local newer, registry match and version changes for manual folders, and which git nodes failed their remote check and how often. It is saved in <code>data/history.json</code> on this computer and is not part of Export JSON.</dd>
+          <dd>Shows the last saved checks for git nodes and manual folders: how long a git update or a newer manual version has been waiting, which git nodes moved from update available to up to date, which manual folders moved from newer version to same or local newer, ComfyUI Manager match and version changes for manual folders, and which git nodes failed their remote check and how often. It is saved in <code>data/history.json</code> on this computer and is not part of Export JSON.</dd>
           <dt>Round ? buttons</dt>
           <dd>A round <strong>?</strong> button on each summary card and each panel opens a short note about that card or panel. Close it with ✕, Esc, or a click outside.</dd>
-          <dt>Registry badge</dt>
-          <dd>In the Git nodes tab, a blue <strong>ComfyUI Manager</strong> badge means the folder also matches a pack in the ComfyUI Registry cache. It is extra information. It does not change the git status. The <strong>ComfyUI Manager</strong> chip shows only these nodes.</dd>
+          <dt>ComfyUI Manager badge</dt>
+          <dd>In the Git nodes tab, a blue <strong>ComfyUI Manager</strong> badge means the folder also matches a pack in ComfyUI Manager. It is extra information. It does not change the git status. The <strong>ComfyUI Manager</strong> chip shows only these nodes.</dd>
           <dt>Status badges</dt>
           <dd>Colours show the state: amber = update or review, green = up to date or matched, blue = local commits ahead, red = check failed, grey = no remote or no match.</dd>
           <dt>How the checks work</dt>
@@ -322,7 +322,7 @@
       <section class="help-section">
         <h3>Behind the page</h3>
         <ul>
-          <li><code>checker.py</code> scans <code>custom_nodes</code>, runs read-only <code>git ls-remote</code> checks, matches git and manual folders against the registry cache, and writes <code>data/latest.json</code>.</li>
+          <li><code>checker.py</code> scans <code>custom_nodes</code>, runs read-only <code>git ls-remote</code> checks, matches git and manual folders against the ComfyUI Manager pack list, and writes <code>data/latest.json</code>.</li>
           <li><code>server.py</code> is a local server on <code>127.0.0.1</code>. It sends the page and the result data, opens the browser on start (use <code>--no-open</code> to stop that), and runs a new check when you click <strong>Refresh checks</strong>.</li>
           <li><code>start-dashboard.bat</code> starts the server with the ComfyUI venv Python. Double-click it to start.</li>
           <li>The page reads only the saved result. It has no login. The optional AI assistant sends data to the endpoint you configure, so review its settings before use.</li>
@@ -355,7 +355,7 @@
             <label for="set-data-dir"><span class="step">1</span> ComfyUI folder</label>
             <input id="set-data-dir" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\...\Documents\ComfyUI">
             <p id="set-data-dir-hint" class="field-hint">The folder that contains <code>custom_nodes</code>.</p>
-            <button id="set-validate" class="btn small" type="button" title="Check that this folder has custom_nodes and a Manager registry cache, without a full scan.">Validate this folder</button>
+            <button id="set-validate" class="btn small" type="button" title="Check that this folder has custom_nodes and a ComfyUI Manager cache, without a full scan.">Validate this folder</button>
           </div>
           <div class="field">
             <label>Python used by dashboard</label>

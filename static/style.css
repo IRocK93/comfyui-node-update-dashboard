@@ -226,12 +226,32 @@ code {
 
 .page { max-width: 1500px; margin: 0 auto; padding: var(--space-5) var(--space-7) var(--space-10); }
 
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: var(--space-3);
+.cards-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
   margin-bottom: var(--space-5);
 }
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-3);
+}
+.card-group { flex: 1 1 300px; min-width: 0; }
+.card-group-title {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.55px;
+  color: #7f8da3;
+  margin: 0 0 var(--space-2);
+}
+.card-group.git .card-group-title { color: #b3a4ff; }
+.card-group.git .card { border-color: rgba(139, 124, 246, 0.7); }
+.card-group.git .card:hover:has(.card-main:not(:disabled)) { border-color: #a78bfa; }
+.card-group.other .card-group-title { color: #5fd6c8; }
+.card-group.other .card { border-color: rgba(45, 200, 180, 0.65); }
+.card-group.other .card:hover:has(.card-main:not(:disabled)) { border-color: #5fd6c8; }
 
 .card {
   display: flex;

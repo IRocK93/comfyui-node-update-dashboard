@@ -10,7 +10,7 @@ What it does:
 - For every git custom node: compares the local HEAD with the remote branch
   head using `git ls-remote`. It never fetches, pulls, or edits a node folder.
 - For every git and manual custom node: looks for a matching pack in the
-  ComfyUI Registry cache that ComfyUI-Manager already keeps on disk.
+  ComfyUI Manager pack list that ComfyUI-Manager already keeps on disk.
 - Writes data/latest.json. The dashboard server reads this file.
 
 Only the Python standard library and git are used.
@@ -31,7 +31,7 @@ import tomllib
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 
 SAFETY_PATTERNS = [
     ("eval or exec", r"(?<![\w.])(eval|exec)\s*\(|\bbuiltins\.(eval|exec)\s*\("),
@@ -848,8 +848,8 @@ def version_state(local_version, latest_version):
     return "same"
 
 
-PYPROJECT_REPO_EVIDENCE = "pyproject.toml repository URL equals the registry pack repository."
-GIT_REMOTE_EVIDENCE = "Git remote URL equals the registry pack repository."
+PYPROJECT_REPO_EVIDENCE = "pyproject.toml repository URL equals the ComfyUI Manager pack repository."
+GIT_REMOTE_EVIDENCE = "Git remote URL equals the ComfyUI Manager pack repository."
 
 
 def match_registry(name, registry, meta, extra_repos=()):
@@ -876,18 +876,18 @@ def match_registry(name, registry, meta, extra_repos=()):
 
     folder_low = name.lower()
     for pack in registry["by_id"].get(folder_low, []):
-        add(pack, 100, "Folder name equals the registry pack id.")
+        add(pack, 100, "Folder name equals the ComfyUI Manager pack id.")
     for pack in registry["by_name"].get(folder_low, []):
         if other_name(pack):
-            add(pack, 96, "Folder name equals the registry pack name.")
+            add(pack, 96, "Folder name equals the ComfyUI Manager pack name.")
 
     pname = meta["project_name"]
     if pname:
         for pack in registry["by_id"].get(pname.lower(), []):
-            add(pack, 98, "pyproject.toml project name equals the registry pack id.")
+            add(pack, 98, "pyproject.toml project name equals the ComfyUI Manager pack id.")
         for pack in registry["by_name"].get(pname.lower(), []):
             if other_name(pack):
-                add(pack, 92, "pyproject.toml project name equals the registry pack name.")
+                add(pack, 92, "pyproject.toml project name equals the ComfyUI Manager pack name.")
 
     seen = set()
     repo_urls = []
@@ -1134,8 +1134,8 @@ def compute_changes(current, previous):
             if old_matched != new_matched:
                 changes["registry_changes"].append({
                     "name": name,
-                    "old": "in registry" if old_matched else "not in registry",
-                    "new": "in registry" if new_matched else "not in registry",
+                    "old": "in ComfyUI Manager" if old_matched else "not in ComfyUI Manager",
+                    "new": "in ComfyUI Manager" if new_matched else "not in ComfyUI Manager",
                 })
 
         # Registry changes for manual nodes
@@ -1465,12 +1465,12 @@ def main():
     mc = result["manual"]["counts"]
     print(f"Wrote {LATEST}")
     print(f"  nodes: {result['totals']['active_nodes']} "
-          f"(git {result['totals']['git']}, Manager registry {result['totals']['manager_registry']}, "
+          f"(git {result['totals']['git']}, ComfyUI Manager {result['totals']['manager_registry']}, "
           f"manual {result['totals']['manual']})")
     print(f"  git: update-available={gc['update-available']} up-to-date={gc['up-to-date']} "
           f"local-ahead={gc['local-ahead']} error={gc['error']} no-remote={gc['no-remote']} "
           f"dirty={result['git']['dirty']} detached={result['git']['detached']} "
-          f"registry={result['git']['registry_matched']}")
+          f"Manager={result['git']['registry_matched']}")
     print(f"  manual: matched={mc['matched']} (high={mc['high']} review={mc['review']}) "
           f"unmatched={mc['unmatched']} older={mc['older']}")
     print(f"  took {result['duration_seconds']}s")
