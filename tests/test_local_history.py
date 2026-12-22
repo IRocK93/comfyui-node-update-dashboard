@@ -77,6 +77,34 @@ class LocalCleanTests(unittest.TestCase):
         self.assertEqual(pins["A"], {"commit": "b" * 40, "version": ""})
         self.assertEqual(pins["B"], {"commit": "", "version": "1.2.3"})
 
+    def test_manager_registry_folder_is_listed_with_manual(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = os.path.join(tmp, "custom_nodes")
+            os.makedirs(os.path.join(custom, "RegNode"))
+            os.makedirs(os.path.join(custom, "ManNode"))
+            with open(os.path.join(custom, "RegNode", ".tracking"), "w", encoding="utf-8") as f:
+                f.write("__init__.py\n")
+            with open(os.path.join(custom, "RegNode", "pyproject.toml"), "w", encoding="utf-8") as f:
+                f.write('[project]\nname = "regnode"\nversion = "1.0.0"\n')
+            for attr, value in (
+                ("CUSTOM", custom),
+                ("DATA", tmp),
+                ("MANAGER_HISTORY", os.path.join(tmp, "none")),
+                ("MANAGER_CACHE", os.path.join(tmp, "none")),
+                ("LATEST", os.path.join(tmp, "latest.json")),
+                ("PREV", os.path.join(tmp, "prev.json")),
+            ):
+                self.addCleanup(setattr, checker, attr, getattr(checker, attr))
+                setattr(checker, attr, value)
+            result = checker.check_all()
+            items = {x["name"]: x for x in result["manual"]["items"]}
+            self.assertEqual(sorted(items), ["ManNode", "RegNode"])
+            self.assertEqual(items["RegNode"]["source"], "manager-registry")
+            self.assertEqual(items["ManNode"]["source"], "manual")
+            self.assertEqual(result["totals"]["manager_registry"], 1)
+            self.assertEqual(result["totals"]["manual"], 1)
+            self.assertEqual(result["manual"]["counts"]["total"], 2)
+
     def test_local_payload_roundtrip(self):
         cfg = {
             "notes": {"A": "note"},

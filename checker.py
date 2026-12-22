@@ -941,6 +941,7 @@ def check_manual_node(name, manager_nodes, registry):
     item = {
         "name": name,
         "path": path,
+        "source": "manager-registry" if os.path.isfile(os.path.join(path, ".tracking")) else "manual",
         "size_bytes": folder_size_bytes(path),
         "matched": best is not None,
         "confidence": best["confidence"] if best else "",
@@ -1007,7 +1008,10 @@ def check_all(progress=None):
     for item in git_items:
         git_counts[item["status"]] = git_counts.get(item["status"], 0) + 1
 
-    manual_items = [check_manual_node(name, manager_nodes, registry) for name in sources["manual"]]
+    # Manager registry installs (cnr, .tracking file, no .git) are checked and
+    # listed with manual folders so they stay visible and matched.
+    manual_names = sources["manual"] + sources["manager-registry"]
+    manual_items = [check_manual_node(name, manager_nodes, registry) for name in manual_names]
     manual_items.sort(key=lambda r: r["name"].lower())
 
     manual_counts = {

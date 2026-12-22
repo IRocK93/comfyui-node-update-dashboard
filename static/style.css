@@ -428,6 +428,12 @@ code {
 .data-table tbody tr.row.expanded td { border-bottom-color: transparent; }
 
 .col-node { white-space: nowrap; }
+/* ComfyUI Manager and Manual tables use the same fixed column widths. */
+.non-git-table { table-layout: fixed; }
+.non-git-table th { white-space: normal; }
+.non-git-table td { overflow-wrap: anywhere; }
+.non-git-table .col-node { white-space: normal; }
+.non-git-table .evidence-cell { max-width: none; }
 .folder { font-weight: 600; letter-spacing: 0.1px; }
 .pack-name { font-weight: 600; }
 .pack-id { color: var(--muted); font-size: 11.5px; margin-top: var(--space-1); }

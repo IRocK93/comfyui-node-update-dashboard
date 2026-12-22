@@ -123,24 +123,34 @@ const INFO = {
     body: '<p>Counts git-based folders whose local commit equals the remote branch head.</p><p>The small line under the number shows how many are <strong>local ahead</strong>, <strong>failed</strong>, or have <strong>local changes</strong>.</p><p>Click the card to open <strong>Git nodes</strong> with the <strong>Up to date</strong> filter on.</p>',
   },
   'card-manual-match': {
-    title: 'Manual installs with a registry match',
+    title: 'Registry matches',
     sub: 'Summary card',
-    body: '<p>Counts manual folders that match a pack in the ComfyUI Registry cache. A manual folder has no <code>.git</code> folder and no <code>.tracking</code> file.</p><p>A match means ComfyUI Manager can install and update the pack.</p><p>Click the card to open <strong>Manual installs</strong> with the <strong>Matched</strong> filter on.</p>',
+    body: '<p>Counts non-git folders that match a pack in the ComfyUI Registry cache: ComfyUI Manager installs (a <code>.tracking</code> file) and manual folders.</p><p>A match means ComfyUI Manager can install and update the pack.</p><p>Click the card to open <strong>ComfyUI Manager</strong> with the <strong>Matched</strong> filter on.</p>',
   },
   'card-manual-unmatched': {
-    title: 'Manual installs with no registry match',
+    title: 'No registry match',
     sub: 'Summary card',
-    body: '<p>Counts manual folders that match no pack in the registry cache.</p><p>ComfyUI Manager cannot update these folders. Update them by hand from their source.</p><p>Click the card to open <strong>Manual installs</strong> with the <strong>No match</strong> filter on.</p>',
+    body: '<p>Counts non-git folders that match no pack in the registry cache.</p><p>ComfyUI Manager cannot update these folders. Update them by hand from their source.</p><p>Click the card to open <strong>Manual</strong> with the <strong>No match</strong> filter on.</p>',
+  },
+  'panel-all': {
+    title: 'All nodes',
+    sub: 'All nodes panel',
+    body: '<p>Each row is one custom node folder: a git node, a ComfyUI Manager install, or a manual folder. Use the chips to filter by source, or the search box to find a folder by name, pack or repository.</p><p>Click a row to open it in its own tab with the search filled in and the row open.</p>',
   },
   'panel-git': {
     title: 'Git-based custom nodes',
     sub: 'Git nodes panel',
     body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>ComfyUI Manager</strong> = the folder also matches a ComfyUI Registry pack.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = update in ComfyUI Manager, <strong>Copy icon</strong> = copy the git command.</p>',
   },
+  'panel-manager': {
+    title: 'ComfyUI Manager installs',
+    sub: 'ComfyUI Manager panel',
+    body: '<p>Each row is one folder that ComfyUI Manager installed from the registry (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = open ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+  },
   'panel-manual': {
-    title: 'Manual installs',
-    sub: 'Manual installs panel',
-    body: '<p>Each row is one manual folder, compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+    title: 'Manual folders',
+    sub: 'Manual folders panel',
+    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the ComfyUI Registry cache that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: registry match, possible match, or no match.</li><li><strong>Registry pack</strong>: pack name, id and latest version.</li><li><strong>Version</strong>: how your local version compares with the registry latest.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
   },
   'panel-history': {
     title: 'Check history',
@@ -182,9 +192,14 @@ function aiPresetById(mode, id) { return aiPresetList(mode).find((p) => p.id ===
 const state = {
   data: null,
   tab: 'git',
+  allFilter: 'all',
+  allQuery: '',
   gitFilter: 'all',
   gitQuery: '',
   gitSort: 'updates-first',
+  managerFilter: 'all',
+  managerQuery: '',
+  managerSort: 'matched-first',
   manualFilter: 'all',
   manualQuery: '',
   manualSort: 'matched-first',
@@ -254,13 +269,15 @@ async function boot() {
   // Parse hash like #git or #manual, optionally with ?q=searchterm
   const hash = (location.hash || '').replace(/^#/, '');
   const [tabPart, queryPart] = hash.split('?');
-  const tab = (tabPart === 'manual' || tabPart === 'changes' || tabPart === 'history') ? tabPart : 'git';
+  const tab = (tabPart === 'all' || tabPart === 'manager' || tabPart === 'manual' || tabPart === 'changes' || tabPart === 'history') ? tabPart : 'git';
   setTab(tab);
   const params = new URLSearchParams(queryPart || '');
   const q = params.get('q');
   if (q) {
     if (tab === 'git') { state.gitQuery = q; const el = $('#git-search'); if (el) el.value = q; }
-    else { state.manualQuery = q; const el = $('#manual-search'); if (el) el.value = q; }
+    else if (tab === 'all') { state.allQuery = q; const el = $('#all-search'); if (el) el.value = q; }
+    else if (tab === 'manager') { state.managerQuery = q; const el = $('#manager-search'); if (el) el.value = q; }
+    else if (tab === 'manual') { state.manualQuery = q; const el = $('#manual-search'); if (el) el.value = q; }
   }
   try {
     try { state.settings = await api('/api/settings'); if (state.settings) { state.ai = state.settings.ai || null; updateAiStatus(state.ai); } } catch (err) { state.settings = null; }
@@ -407,10 +424,13 @@ function renderAll() {
   }
   renderMeta(d);
   renderCards(d);
+  renderAllNodes();
   renderGitChips();
   renderGit();
   renderManualChips();
   renderManual();
+  renderManualChips('manager');
+  renderManual('manager');
   renderChanges();
   renderHistory();
 }
@@ -420,13 +440,21 @@ function renderMeta(d) {
   if (hc) hc.textContent = state.history ? state.history.total_runs : '–';
   if (!d) {
     $('#meta-line').textContent = '';
+    const acEmpty = $('#tab-count-all');
+    if (acEmpty) acEmpty.textContent = '–';
     $('#tab-count-git').textContent = '–';
+    const mcEmpty = $('#tab-count-manager');
+    if (mcEmpty) mcEmpty.textContent = '–';
     $('#tab-count-manual').textContent = '–';
     $('#tab-count-changes').textContent = '–';
     return;
   }
   const t = d.totals;
+  const ac = $('#tab-count-all');
+  if (ac) ac.textContent = t.git + t.manual + t.manager_registry;
   $('#tab-count-git').textContent = t.git;
+  const mc = $('#tab-count-manager');
+  if (mc) mc.textContent = t.manager_registry;
   $('#tab-count-manual').textContent = t.manual;
   const ch = d.changes;
   let changeCount = 0;
@@ -437,7 +465,7 @@ function renderMeta(d) {
   }
   $('#tab-count-changes').textContent = changeCount;
   const ignoredTotal = (state.local.ignored || []).length;
-  $('#meta-line').textContent = `${t.active_nodes} active nodes · ${t.manager_registry} Manager registry · ${t.git} git · ${t.manual} manual${ignoredTotal ? ` · ${ignoredTotal} ignored` : ''}`;
+  $('#meta-line').textContent = `${t.active_nodes} active nodes · ${t.git} git · ${t.manager_registry} ComfyUI Manager · ${t.manual} manual${ignoredTotal ? ` · ${ignoredTotal} ignored` : ''}`;
 }
 
 /* ---------- local state: notes, ignored list, pins ---------- */
@@ -501,10 +529,19 @@ function gitSummary() {
   return out;
 }
 
-function manualSummary() {
+function nonGitGroup(it) {
+  return it && it.source === 'manager-registry' ? 'manager' : 'manual';
+}
+
+function ngKey(source) {
+  return source === 'manager' ? 'manager' : 'manual';
+}
+
+function manualSummary(group) {
   const out = { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
   const items = state.data ? state.data.manual.items : [];
   for (const it of items) {
+    if (group && nonGitGroup(it) !== group) continue;
     if (isIgnored(it.name)) { out.ignored++; continue; }
     out.total++;
     if (it.matched) {
@@ -578,12 +615,12 @@ function renderCards(d) {
         tab: 'git', filter: 'up-to-date', help: 'card-git-ok',
       },
       {
-        cls: 'blue', label: 'Manual installs with a registry match', value: ms.matched || 0,
-        sub: `of ${t.manual} manual folders${ms.review ? ` · ${ms.review} to review` : ''}${ms.ignored ? ` · ${ms.ignored} ignored` : ''}`,
-        tab: 'manual', filter: 'matched', help: 'card-manual-match',
+        cls: 'blue', label: 'Registry matches', value: ms.matched || 0,
+        sub: `of ${t.manual + t.manager_registry} non-git folders${ms.review ? ` · ${ms.review} to review` : ''}${ms.ignored ? ` · ${ms.ignored} ignored` : ''}`,
+        tab: 'manager', filter: 'matched', help: 'card-manual-match',
       },
       {
-        cls: 'grey', label: 'Manual installs with no registry match', value: ms.unmatched || 0,
+        cls: 'grey', label: 'No registry match', value: ms.unmatched || 0,
         sub: 'Manager cannot update these', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched',
       },
     ];
@@ -591,8 +628,8 @@ function renderCards(d) {
     cards = [
       { cls: 'amber', label: 'Git updates available', value: '–', sub: 'No data yet', tab: 'git', filter: 'update-available', help: 'card-git-updates' },
       { cls: 'green', label: 'Git nodes up to date', value: '–', sub: 'No data yet', tab: 'git', filter: 'up-to-date', help: 'card-git-ok' },
-      { cls: 'blue', label: 'Manual installs with a registry match', value: '–', sub: 'No data yet', tab: 'manual', filter: 'matched', help: 'card-manual-match' },
-      { cls: 'grey', label: 'Manual installs with no registry match', value: '–', sub: 'No data yet', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched' },
+      { cls: 'blue', label: 'Registry matches', value: '–', sub: 'No data yet', tab: 'manager', filter: 'matched', help: 'card-manual-match' },
+      { cls: 'grey', label: 'No registry match', value: '–', sub: 'No data yet', tab: 'manual', filter: 'unmatched', help: 'card-manual-unmatched' },
     ];
   }
   el.innerHTML = cards.map((c) => `
@@ -607,14 +644,16 @@ function renderCards(d) {
 }
 
 function setTab(tab) {
-  if (tab !== 'manual' && tab !== 'changes' && tab !== 'history') tab = 'git';
+  if (tab !== 'all' && tab !== 'manager' && tab !== 'manual' && tab !== 'changes' && tab !== 'history') tab = 'git';
   state.tab = tab;
   $$('.tab').forEach((b) => {
     const on = b.dataset.tab === state.tab;
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
+  $('#panel-all').classList.toggle('hidden', state.tab !== 'all');
   $('#panel-git').classList.toggle('hidden', state.tab !== 'git');
+  $('#panel-manager').classList.toggle('hidden', state.tab !== 'manager');
   $('#panel-manual').classList.toggle('hidden', state.tab !== 'manual');
   $('#panel-changes').classList.toggle('hidden', state.tab !== 'changes');
   $('#panel-history').classList.toggle('hidden', state.tab !== 'history');
@@ -622,6 +661,9 @@ function setTab(tab) {
     const hash = state.tab === 'git' ? '#git' : '#' + state.tab;
     history.replaceState(null, '', hash);
   } catch (err) { /* ignore */ }
+  if (state.tab === 'all') renderAllNodes();
+  if (state.tab === 'manager') { renderManualChips('manager'); renderManual('manager'); }
+  if (state.tab === 'manual') { renderManualChips(); renderManual(); }
   if (state.tab === 'changes') renderChanges();
   if (state.tab === 'history') renderHistory();
 }
@@ -631,6 +673,7 @@ function toggleExpand(key) {
   if (state.expanded.has(key)) state.expanded.delete(key);
   else state.expanded.add(key);
   if (key.startsWith('git:')) renderGit();
+  else if (key.startsWith('manager:')) renderManual('manager');
   else renderManual();
 }
 
@@ -847,18 +890,22 @@ function renderGit() {
 
 /* ---------- manual table ---------- */
 
-function renderManualChips() {
+function renderManualChips(source = 'manual') {
+  const p = ngKey(source);
   const d = state.data;
-  const ms = d ? manualSummary() : { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
+  const ms = d ? manualSummary(p) : { total: 0, matched: 0, review: 0, unmatched: 0, pinned: 0, ignored: 0 };
   const total = ms.total;
+  const filterKey = p + 'Filter';
   const chips = [['all', 'All', total], ['matched', 'Matched', ms.matched]];
   if (ms.review) chips.push(['review', 'To review', ms.review]);
   chips.push(['unmatched', 'No match', ms.unmatched]);
   if (ms.pinned) chips.push(['pinned', 'Pinned', ms.pinned]);
   if (ms.ignored) chips.push(['ignored', 'Ignored', ms.ignored]);
-  if (!chips.some(([key]) => key === state.manualFilter)) state.manualFilter = 'all';
-  $('#manual-chips').innerHTML = chips.map(([key, label, count]) => {
-    const active = state.manualFilter === key;
+  if (!chips.some(([key]) => key === state[filterKey])) state[filterKey] = 'all';
+  const el = $('#' + p + '-chips');
+  if (!el) return;
+  el.innerHTML = chips.map(([key, label, count]) => {
+    const active = state[filterKey] === key;
     const cls = ['chip'];
     if (active) cls.push('active');
     if (key === 'pinned' && count > 0) cls.push('pinned-chip', 'has-items');
@@ -866,21 +913,26 @@ function renderManualChips() {
   }).join('');
 }
 
-function manualFiltered() {
+function manualFiltered(source = 'manual') {
   const d = state.data;
   if (!d) return [];
-  const q = state.manualQuery.trim().toLowerCase();
+  const p = ngKey(source);
+  const filterKey = p + 'Filter';
+  const sortKey = p + 'Sort';
+  const q = state[p + 'Query'].trim().toLowerCase();
+  const flt = state[filterKey];
   const rows = d.manual.items.filter((it) => {
+    if (nonGitGroup(it) !== p) return false;
     const ignored = isIgnored(it.name);
-    if (state.manualFilter === 'ignored') {
+    if (flt === 'ignored') {
       if (!ignored) return false;
     } else {
       if (ignored) return false;
-      if (state.manualFilter === 'pinned') {
+      if (flt === 'pinned') {
         if (!pinActive(it.name, it, 'manual')) return false;
-      } else if (state.manualFilter === 'matched' && !it.matched) return false;
-      else if (state.manualFilter === 'unmatched' && it.matched) return false;
-      else if (state.manualFilter === 'review' && !(it.matched && it.confidence === 'review')) return false;
+      } else if (flt === 'matched' && !it.matched) return false;
+      else if (flt === 'unmatched' && it.matched) return false;
+      else if (flt === 'review' && !(it.matched && it.confidence === 'review')) return false;
     }
     if (!q) return true;
     const pack = it.pack || {};
@@ -895,15 +947,16 @@ function manualFiltered() {
   const rankVer = (it) => ({
     older: 0, review: 1, same: 2, newer: 3, 'local-version-unknown': 4, unknown: 5,
   }[it.version_state] ?? 6);
-  if (state.manualSort === 'name') {
+  const sort = state[sortKey];
+  if (sort === 'name') {
     rows.sort((a, b) => a.name.localeCompare(b.name));
-  } else if (state.manualSort === 'version-first') {
+  } else if (sort === 'version-first') {
     rows.sort((a, b) => (rankVer(a) - rankVer(b)) || a.name.localeCompare(b.name));
-  } else if (state.manualSort === 'size') {
+  } else if (sort === 'size') {
     rows.sort((a, b) => (b.size_bytes || 0) - (a.size_bytes || 0) || a.name.localeCompare(b.name));
-  } else if (state.manualSort === 'downloads') {
+  } else if (sort === 'downloads') {
     rows.sort((a, b) => ((b.pack?.downloads) || 0) - ((a.pack?.downloads) || 0) || a.name.localeCompare(b.name));
-  } else if (state.manualSort === 'stars') {
+  } else if (sort === 'stars') {
     rows.sort((a, b) => ((b.pack?.github_stars) || 0) - ((a.pack?.github_stars) || 0) || a.name.localeCompare(b.name));
   } else {
     rows.sort((a, b) => (rankMatch(a) - rankMatch(b)) || (rankVer(a) - rankVer(b)) || a.name.localeCompare(b.name));
@@ -911,8 +964,9 @@ function manualFiltered() {
   return rows;
 }
 
-function manualRow(it) {
-  const key = 'manual:' + it.name;
+function manualRow(it, source = 'manual') {
+  const p = ngKey(source);
+  const key = p + ':' + it.name;
   const open = state.expanded.has(key);
   const pack = it.pack;
   const ignored = isIgnored(it.name);
@@ -945,10 +999,11 @@ function manualRow(it) {
       <td class="evidence-cell">${esc(evidence)}</td>
       <td class="col-link">${repoUrl ? `<a class="repo-link" href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer">Repo ↗</a>` : '–'}</td>
     </tr>`;
-  return open ? row + `<tr class="detail-row"><td colspan="10">${manualDetail(it)}</td></tr>` : row;
+  return open ? row + `<tr class="detail-row"><td colspan="10">${manualDetail(it, p)}</td></tr>` : row;
 }
 
-function manualDetail(it) {
+function manualDetail(it, source = 'manual') {
+  const p = ngKey(source);
   const pack = it.pack;
   const local = it.local || {};
   const mgr = it.manager_label || {};
@@ -979,7 +1034,7 @@ function manualDetail(it) {
     actions.push(tile({ icon: 'eyeOff', title: 'Ignore this folder', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
   }
   // Row link tile
-  const rowUrlM = location.origin + location.pathname + '#manual?q=' + encodeURIComponent(it.name);
+  const rowUrlM = location.origin + location.pathname + '#' + p + '?q=' + encodeURIComponent(it.name);
   actions.push(tile({icon:'copy', title:'Open this row', sub:'In a new tab', href: rowUrlM}));
   if (actions.length) parts.push(`<div class="actions">${actions.join('')}</div>`);
 
@@ -999,7 +1054,9 @@ function manualDetail(it) {
   } else if (it.confidence === 'review') {
     parts.push('<div class="callout amber"><strong>Possible match. Check it first.</strong> Compare the folder’s <code>pyproject.toml</code> project name and repository URL with the registry pack. If they differ, this is not the same node.</div>');
 } else {
-    parts.push('<div class="callout blue"><strong>Manager can update this pack.</strong> Back up the folder, remove it from <code>custom_nodes</code>, then install it in ComfyUI Manager.</div>');
+    parts.push(p === 'manager'
+      ? '<div class="callout blue"><strong>ComfyUI Manager installed this pack.</strong> Use ComfyUI Manager to update it.</div>'
+      : '<div class="callout blue"><strong>Manager can update this pack.</strong> Back up the folder, remove it from <code>custom_nodes</code>, then install it in ComfyUI Manager.</div>');
     if (v) parts.push(hint('warn', v[0], `Your folder version <code>${esc(local.version || 'unknown')}</code>: <strong>${esc(v[1])}</strong>.`));
   }
 
@@ -1027,15 +1084,19 @@ function manualDetail(it) {
   return `<div class="detail-inner">${parts.join('')}</div>`;
 }
 
-function renderManual() {
-  const body = $('#manual-body');
-  const note = $('#registry-note');
+function renderManual(source = 'manual') {
+  const p = ngKey(source);
+  const isMgr = p === 'manager';
+  const body = $('#' + p + '-body');
+  const note = $('#' + p + '-note');
+  const countEl = $('#' + p + '-count');
   if (!state.data) {
-    body.innerHTML = '<tr class="empty-row"><td colspan="10">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
-    $('#manual-count').textContent = '';
-    note.textContent = '';
+    if (body) body.innerHTML = '<tr class="empty-row"><td colspan="10">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    if (note) note.textContent = '';
     return;
   }
+  if (!body || !note) return;
   const reg = state.data.manual.registry || {};
   if (reg.pack_count) {
     let stale = '';
@@ -1047,13 +1108,152 @@ function renderManual() {
   } else {
     note.innerHTML = '<strong>No registry cache found.</strong> Start ComfyUI Manager once so it downloads the registry list, then refresh this page.';
   }
-  const rows = manualFiltered();
-  $('#manual-count').textContent = `Showing ${rows.length} of ${state.data.manual.items.length} manual folders.`;
+  const rows = manualFiltered(p);
+  const groupTotal = state.data.manual.items.filter((it) => nonGitGroup(it) === p).length;
+  if (countEl) countEl.textContent = `Showing ${rows.length} of ${groupTotal} ${isMgr ? 'ComfyUI Manager installs' : 'manual folders'}.`;
   if (!rows.length) {
-    body.innerHTML = '<tr class="empty-row"><td colspan="10">No manual folders match the current filter.</td></tr>';
+    body.innerHTML = `<tr class="empty-row"><td colspan="10">No ${isMgr ? 'ComfyUI Manager installs' : 'manual folders'} match the current filter.</td></tr>`;
     return;
   }
-  body.innerHTML = rows.map(manualRow).join('');
+  body.innerHTML = rows.map((it) => manualRow(it, p)).join('');
+}
+
+/* ---------- all nodes table ---------- */
+
+const ALL_SOURCE_LABEL = { git: 'Git', manager: 'ComfyUI Manager', manual: 'Manual' };
+
+function allItems() {
+  const d = state.data;
+  if (!d) return [];
+  const out = [];
+  for (const it of d.git.items) out.push({ it, source: 'git' });
+  for (const it of d.manual.items) out.push({ it, source: nonGitGroup(it) });
+  out.sort((a, b) => a.it.name.localeCompare(b.it.name));
+  return out;
+}
+
+function renderAllChips() {
+  const items = allItems();
+  const counts = { all: 0, git: 0, manager: 0, manual: 0, ignored: 0 };
+  for (const { it, source } of items) {
+    if (isIgnored(it.name)) { counts.ignored++; continue; }
+    counts.all++;
+    counts[source]++;
+  }
+  const chips = [['all', 'All', counts.all]];
+  for (const key of ['git', 'manager', 'manual']) chips.push([key, ALL_SOURCE_LABEL[key], counts[key]]);
+  if (counts.ignored) chips.push(['ignored', 'Ignored', counts.ignored]);
+  if (!chips.some(([key]) => key === state.allFilter)) state.allFilter = 'all';
+  const el = $('#all-chips');
+  if (!el) return;
+  el.innerHTML = chips.map(([key, label, count]) => {
+    const active = state.allFilter === key;
+    return `<button type="button" class="chip${active ? ' active' : ''}" data-filter="${key}" aria-pressed="${active}">${esc(label)} <span class="chip-count">${count}</span></button>`;
+  }).join('');
+}
+
+function allRow(it, source) {
+  const sourceBadge = source === 'git'
+    ? '<span class="badge blue">Git</span>'
+    : source === 'manager'
+      ? '<span class="badge green">ComfyUI Manager</span>'
+      : '<span class="badge grey">Manual</span>';
+  const pinKind = source === 'git' ? 'git' : 'manual';
+  let statusBadge = '<span class="muted">–</span>';
+  let local = '–';
+  let latest = '–';
+  let packText = '–';
+  let repo = '';
+  if (source === 'git') {
+    const st = GIT_STATUS[gitEffective(it)];
+    if (st) statusBadge = `<span class="badge ${st.cls}">${esc(st.label)}</span>`;
+    local = it.local_commit || it.branch || '–';
+    const pack = it.registry && it.registry.pack ? it.registry.pack : null;
+    if (pack) { latest = pack.version || '–'; packText = esc(pack.name || pack.id || '–'); }
+    repo = safeUrl(it.remote || (pack && pack.repository) || '');
+  } else {
+    const v = VERSION_STATE[manualEffective(it)];
+    if (v) statusBadge = `<span class="badge ${v[0]}">${esc(v[1])}</span>`;
+    local = (it.local && it.local.version) || '–';
+    if (it.pack) { latest = it.pack.version || '–'; packText = esc(it.pack.name || it.pack.id || '–'); }
+    repo = safeUrl((it.pack && it.pack.repository) || (it.local && it.local.repository) || '');
+  }
+  const badges = [];
+  if (isIgnored(it.name)) badges.push('<span class="mini-badge off">ignored</span>');
+  const pin = pinFor(it.name);
+  if (pin) badges.push(`<span class="mini-badge pin${pinActive(it.name, it, pinKind) ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, pinKind))}">pinned</span>`);
+  if (noteFor(it.name)) badges.push(`<span class="mini-badge note" title="${esc(noteFor(it.name))}">note</span>`);
+  return `
+    <tr class="row" data-all-source="${source}" data-all-name="${esc(it.name)}" title="Open this folder in its own tab">
+      <td class="col-node"><span class="folder">${esc(it.name)}</span>${badges.join('')}</td>
+      <td>${sourceBadge}</td>
+      <td>${statusBadge}</td>
+      <td class="mono">${esc(local)}</td>
+      <td class="mono">${esc(latest)}</td>
+      <td>${packText}</td>
+      <td class="col-link">${repo ? `<a class="repo-link" href="${esc(repo)}" target="_blank" rel="noopener noreferrer">Repo ↗</a>` : '–'}</td>
+    </tr>`;
+}
+
+function renderAllNodes() {
+  renderAllChips();
+  const body = $('#all-body');
+  const countEl = $('#all-count');
+  if (!body) return;
+  if (!state.data) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="7">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    return;
+  }
+  const q = state.allQuery.trim().toLowerCase();
+  const rows = allItems().filter(({ it, source }) => {
+    const ignored = isIgnored(it.name);
+    if (state.allFilter === 'ignored') {
+      if (!ignored) return false;
+    } else {
+      if (ignored) return false;
+      if (state.allFilter !== 'all' && source !== state.allFilter) return false;
+    }
+    if (!q) return true;
+    const pack = (source === 'git' ? (it.registry && it.registry.pack) : it.pack) || {};
+    const status = source === 'git'
+      ? ((GIT_STATUS[gitEffective(it)] || {}).label || it.status || '')
+      : ((VERSION_STATE[manualEffective(it)] || [])[1] || it.version_state || '');
+    return [
+      it.name, ALL_SOURCE_LABEL[source], status,
+      pack.id, pack.name, pack.version,
+      it.remote, it.local && it.local.project_name,
+    ].join(' ').toLowerCase().includes(q);
+  });
+  if (countEl) countEl.textContent = `Showing ${rows.length} of ${state.data.git.items.length + state.data.manual.items.length} nodes.`;
+  if (!rows.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="7">No nodes match the current filter.</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(({ it, source }) => allRow(it, source)).join('');
+}
+
+function openAllRow(source, name) {
+  if (!source || !name) return;
+  const p = source === 'git' ? 'git' : ngKey(source);
+  state.expanded.add(p + ':' + name);
+  if (p === 'git') {
+    state.gitFilter = 'all';
+    state.gitQuery = name;
+    const el = $('#git-search');
+    if (el) el.value = name;
+    renderGitChips();
+    renderGit();
+    setTab('git');
+  } else {
+    state[p + 'Filter'] = 'all';
+    state[p + 'Query'] = name;
+    const el = $('#' + p + '-search');
+    if (el) el.value = name;
+    renderManualChips(p);
+    renderManual(p);
+    setTab(p);
+  }
 }
 
 function renderChanges() {
@@ -2255,11 +2455,13 @@ function bindEvents() {
       renderGitChips();
       renderGit();
     } else {
-      state.manualFilter = filter;
-      state.manualQuery = '';
-      $('#manual-search').value = '';
-      renderManualChips();
-      renderManual();
+      const p = ngKey(tab);
+      state[p + 'Filter'] = filter;
+      state[p + 'Query'] = '';
+      const searchEl = $('#' + p + '-search');
+      if (searchEl) searchEl.value = '';
+      renderManualChips(p);
+      renderManual(p);
     }
     setTab(tab);
   });
@@ -2274,6 +2476,28 @@ function bindEvents() {
     renderGit();
   });
 
+  $('#all-search').addEventListener('input', (e) => { state.allQuery = e.target.value; renderAllNodes(); });
+  $('#all-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.allFilter = chip.dataset.filter;
+    renderAllNodes();
+  });
+  $('#all-body').addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
+    const row = e.target.closest('tr.row');
+    if (!row) return;
+    openAllRow(row.dataset.allSource, row.dataset.allName);
+  });
+  $('#manager-search').addEventListener('input', (e) => { state.managerQuery = e.target.value; renderManual('manager'); });
+  $('#manager-sort').addEventListener('change', (e) => { state.managerSort = e.target.value; renderManual('manager'); });
+  $('#manager-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.managerFilter = chip.dataset.filter;
+    renderManualChips('manager');
+    renderManual('manager');
+  });
   $('#manual-search').addEventListener('input', (e) => { state.manualQuery = e.target.value; renderManual(); });
   $('#manual-sort').addEventListener('change', (e) => { state.manualSort = e.target.value; renderManual(); });
   $('#manual-chips').addEventListener('click', (e) => {
@@ -2284,7 +2508,7 @@ function bindEvents() {
     renderManual();
   });
 
-  for (const id of ['#git-body', '#manual-body']) {
+  for (const id of ['#git-body', '#manager-body', '#manual-body']) {
     $(id).addEventListener('click', (e) => {
       const copyBtn = e.target.closest('.copy-btn');
       if (copyBtn) {

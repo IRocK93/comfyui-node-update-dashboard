@@ -161,6 +161,12 @@ For each active folder under `<DATA>/custom_nodes` (same rules as
 Folders that start with `.` and `__pycache__` are skipped. Disabled node
 folders are not scanned.
 
+`manual` and `manager-registry` folders are both checked and written to
+`manual.items`, so Manager registry installs stay visible. The UI splits them:
+the **ComfyUI Manager** tab shows `manager-registry` folders (a `.tracking`
+file) and the **Manual** tab shows `manual` folders. Each `manual.items[]`
+entry has `source`: `manual` or `manager-registry`.
+
 ### 2. Git checks
 
 For each `git` folder, the checker runs these read-only commands:
@@ -210,8 +216,7 @@ Edge cases and notes:
 
 The same matching rules run for two groups:
 
-- **Manual folders:** the result decides the **Manual installs** tab
-  (`matched`, `unmatched`, version state).
+- **Manual folders and Manager registry installs:** the result decides the **Manual** and **ComfyUI Manager** tabs (`matched`, `unmatched`, version state).
 - **Git folders:** the result is extra information only. It is stored in
   `git.items[].registry` and shown as a **ComfyUI Manager** badge, a detail
   block, and the **ComfyUI Manager** chip. It never changes the git status.
@@ -387,6 +392,11 @@ Notes for consumers:
   and `evidence`. `git.registry_matched` counts the non-null entries.
   This field is extra information; it does not change `status`.
 - `manual.items[].pack` is `null` when `matched` is `false`.
+- `manual.items[].source` is `manager-registry` when the folder has a
+  `.tracking` file and no `.git`, else `manual`. `manual.items` holds both
+  groups.
+- `totals.manual` counts manual folders (no `.git`, no `.tracking`).
+  `totals.manager_registry` counts ComfyUI Manager registry installs.
 - `manager_label` is copied from the newest Manager batch record and may be
   empty for folders added after that snapshot.
 - Arrays are sorted by folder name (case-insensitive).
@@ -455,14 +465,19 @@ leaves the previous `data/latest.json` in place and reports `error`.
   id, AI icon = **Ask AI about this update**, warning icon = **Safety scan**,
   shield icon = **Safety tools** (run pip-audit and bandit checks). Evidence
   is folded under **Why it matches** (`<details>`).
+- **All nodes** tab: one table of every folder (git nodes, ComfyUI Manager
+  installs and manual folders) with source, status, local version or commit,
+  registry latest and pack. Search and source chips filter the list. Click a
+  row to open it in its own tab.
 - **Git nodes** tab: search, status chips (including **ComfyUI Manager** when
   any git node matches), sort (updates first, name, recent local commit),
   expandable rows with commits, branch note, dirty warning, error text, and
   a copy button for `git -C "<folder>" pull --ff-only`. A git node that also
   matches a registry pack gets a **ComfyUI Manager** badge and a detail block
   with the pack id, registry latest version and evidence.
-- **Manual installs** tab: registry cache note, search, chips (all, matched,
-  no match), sort, expandable rows with match evidence, local metadata,
+- **ComfyUI Manager** and **Manual** tabs: both list non-git folders with the
+  registry cache note, search, chips (all, matched, no match), sort,
+  expandable rows with match evidence, local metadata,
   Manager label, steps to move a matched folder under Manager control, and a
   copy button for the pack id.
 - **Help** button: opens a window that explains the purpose, the steps to use the page, and every component on the screen. Close it with the ✕ button, the Esc key, or a click outside the window.
@@ -504,7 +519,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
   hint for a newer registry version.
 - **Export JSON** downloads the current result.
 - Notes section at the bottom explains every status and the limits.
-- Tab is reflected in the URL hash (`#git`, `#manual`, `#changes`, `#history`).
+- Tab is reflected in the URL hash (`#all`, `#git`, `#manager`, `#manual`, `#changes`, `#history`).
 - No external fonts, scripts, images or network calls from the page.
 
 ## Limits and known behaviour
