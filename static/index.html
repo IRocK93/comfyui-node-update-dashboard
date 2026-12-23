@@ -37,7 +37,7 @@
     <button id="help-btn" class="btn" type="button" aria-haspopup="dialog" aria-controls="help-modal">Help</button>
     <button id="settings-btn" class="btn" type="button" aria-haspopup="dialog" aria-controls="settings-modal" title="ComfyUI folder, ComfyUI port and dashboard port. Auto-detect or edit them here.">Settings</button>
     <button id="export-btn" class="btn" type="button" disabled title="Download the current check result as a JSON file (comfyui-node-check-YYYY-MM-DD.json). Use it to share or archive the data.">Export JSON</button>
-    <button id="refresh-btn" class="btn primary" type="button" title="Run a new check now. It scans custom_nodes again (added or removed folders), compares each git node with its remote, reads the ComfyUI Manager cache again, and saves data/latest.json. Read-only. Takes about 20 seconds.">Refresh checks</button>
+    <button id="refresh-btn" class="btn primary" type="button" title="Run a new check now. It scans custom_nodes again (added or removed folders), compares each git node with its remote, reads the ComfyUI Manager cache again, and saves data/latest.json. Read-only. Takes about 30 to 60 seconds.">Refresh checks</button>
   </div>
 </header>
 
@@ -56,6 +56,9 @@
       <button class="tab active" id="tab-btn-git" role="tab" aria-selected="true" aria-controls="panel-git" data-tab="git" type="button">Git nodes <span class="tab-count" id="tab-count-git">–</span></button>
       <button class="tab" id="tab-btn-manager" role="tab" aria-selected="false" aria-controls="panel-manager" data-tab="manager" type="button">ComfyUI Manager <span class="tab-count" id="tab-count-manager">–</span></button>
       <button class="tab" id="tab-btn-manual" role="tab" aria-selected="false" aria-controls="panel-manual" data-tab="manual" type="button">Manual <span class="tab-count" id="tab-count-manual">–</span></button>
+      <button class="tab" id="tab-btn-disabled" role="tab" aria-selected="false" aria-controls="panel-disabled" data-tab="disabled" type="button" title="Folders in custom_nodes/.disabled or with a .disabled name. Shows if an active copy also exists.">Disabled <span class="tab-count" id="tab-count-disabled">–</span></button>
+      <button class="tab" id="tab-btn-load-failures" role="tab" aria-selected="false" aria-controls="panel-load-failures" data-tab="load-failures" type="button" title="Folders that the newest ComfyUI log says did not load.">Load failures <span class="tab-count" id="tab-count-load-failures">–</span></button>
+      <button class="tab" id="tab-btn-duplicates" role="tab" aria-selected="false" aria-controls="panel-duplicates" data-tab="duplicates" type="button" title="Two or more active folders with the same repository or ComfyUI Manager pack id.">Duplicates <span class="tab-count" id="tab-count-duplicates">–</span></button>
       <button class="tab" id="tab-btn-changes" role="tab" aria-selected="false" aria-controls="panel-changes" data-tab="changes" type="button">Changes <span class="tab-count" id="tab-count-changes">–</span></button>
       <button class="tab" id="tab-btn-history" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history" type="button">History <span class="tab-count" id="tab-count-history">–</span></button>
     </div>
@@ -198,6 +201,75 @@
     <p id="manual-count" class="table-count"></p>
   </section>
 
+  <section id="panel-disabled" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-disabled">
+    <div class="panel-head">
+      <h2>Disabled folders <button class="q-btn" type="button" data-help="panel-disabled" title="About this panel" aria-label="About the disabled folders panel">?</button></h2>
+      <p class="panel-sub">Folders in <code>custom_nodes/.disabled</code> or with a name that ends in <code>.disabled</code>. ComfyUI does not load them. Each row shows if an active copy also exists. No files change.</p>
+    </div>
+    <div class="notice">Disabled folders are not counted as active nodes. A folder matches an active copy by base name (a trailing <code>@...</code> part is ignored), ComfyUI Manager pack id, or repository URL. Separate backup folders such as <code>disabled_custom_nodes</code> are not read.</div>
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="disabled-search" type="search" placeholder="Search folder, active copy or pack…" autocomplete="off" aria-label="Search disabled folders">
+      </div>
+      <div id="disabled-chips" class="chips" role="group" aria-label="Filter disabled folders"></div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="disabled-table">
+        <thead>
+          <tr><th>Folder</th><th>State</th><th>Active copy</th><th>Pack</th><th>Local version</th></tr>
+        </thead>
+        <tbody id="disabled-body"></tbody>
+      </table>
+    </div>
+    <p id="disabled-count" class="table-count"></p>
+  </section>
+
+  <section id="panel-load-failures" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-load-failures">
+    <div class="panel-head">
+      <h2>Load failures <button class="q-btn" type="button" data-help="panel-load-failures" title="About this panel" aria-label="About the load failures panel">?</button></h2>
+      <p class="panel-sub">Folders that the newest ComfyUI log says did not load. Read from the log file only. No files change.</p>
+    </div>
+    <div class="notice" id="load-failures-note"></div>
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="load-failures-search" type="search" placeholder="Search folder, source or reason…" autocomplete="off" aria-label="Search load failures">
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="load-failures-table">
+        <thead>
+          <tr><th>Folder</th><th>Source</th><th>Reason from the log</th></tr>
+        </thead>
+        <tbody id="load-failures-body"></tbody>
+      </table>
+    </div>
+    <p id="load-failures-count" class="table-count"></p>
+  </section>
+
+  <section id="panel-duplicates" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-duplicates">
+    <div class="panel-head">
+      <h2>Duplicate installs <button class="q-btn" type="button" data-help="panel-duplicates" title="About this panel" aria-label="About the duplicate installs panel">?</button></h2>
+      <p class="panel-sub">Two or more active folders with the same repository or the same ComfyUI Manager pack id. No files change.</p>
+    </div>
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="duplicates-search" type="search" placeholder="Search folder, pack or repository…" autocomplete="off" aria-label="Search duplicate installs">
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="duplicates-table">
+        <thead>
+          <tr><th>Folders</th><th>Why duplicate</th><th>Repository</th></tr>
+        </thead>
+        <tbody id="duplicates-body"></tbody>
+      </table>
+    </div>
+    <p id="duplicates-count" class="table-count"></p>
+  </section>
+
   <section id="panel-changes" class="panel hidden" role="tabpanel" aria-labelledby="tab-btn-changes">
     <div class="panel-head">
       <h2>Changes since last check <button class="q-btn" type="button" data-help="panel-changes" title="About this panel" aria-label="About the changes panel">?</button></h2>
@@ -226,6 +298,9 @@
         <li>The check runs <code>git ls-remote</code> only. It does not fetch or pull, and it changes no files. Local changes (dirty files) are shown, but they do not hide an update.</li>
         <li>Detached HEAD folders are compared with the remote default branch. <code>git pull</code> does not update them.</li>
         <li><strong>ComfyUI Manager</strong> — the folder matches a pack in ComfyUI Manager. The row shows an <strong>ComfyUI Manager</strong> badge, and the detail row shows the pack id, the latest version in ComfyUI Manager and the evidence. This is information only: the status still comes from git. Use the <strong>ComfyUI Manager</strong> chip to show only these nodes.</li>
+        <li><strong>Edit overlap</strong> — the update changes a file that you edited locally (modified, renamed or new file). The row shows an <strong>edit overlap</strong> badge and the file names, and the open row lists all of them. The check compares your git changes with the files that the remote commit changes. For ComfyUI Manager folders, it compares the local folder with the installed pack version and the next pack version from the Comfy Registry. It skips folders with no files newer than their <code>.tracking</code> file.</li>
+        <li><strong>Comfy Registry status</strong> — a <strong>flagged</strong>, <strong>banned</strong>, <strong>pending</strong> or <strong>deprecated</strong> badge comes from the Comfy Registry. It shows the status of your installed version or of the newest version. The open row explains it. ComfyUI Manager does not install flagged versions. The status comes from the ComfyUI Manager cache for the newest version, and from <code>api.comfy.org</code> for another installed version. The API answers are kept for 24 hours in <code>data/registry_status_cache.json</code> on this computer. A failed lookup is tried again after 1 hour.</li>
+        <li><strong>Filter chips</strong> — <strong>Local edits</strong> shows folders with uncommitted changes or an edit overlap. <strong>Has note</strong> shows folders with a local note. <strong>Load failed</strong> shows folders that the newest ComfyUI log lists.</li>
       </ul>
       <h3>ComfyUI Manager and Manual</h3>
       <ul>
@@ -234,6 +309,19 @@
         <li>A match comes from the folder name or <code>pyproject.toml</code> (project name and repository URL), compared with the pack list that ComfyUI Manager keeps. README links are not used, because they often point to other packs.</li>
         <li>Manager's own state tags manual folders as <code>cnr</code> with version <code>unknown</code>. That label is not a match in ComfyUI Manager; it only means the folder has no <code>.tracking</code> file.</li>
         <li>ComfyUI Manager refreshes the pack list. If a pack is very new or unpublished, it may be missing from the list.</li>
+        <li><strong>Registry status</strong> is read-only. A flagged version is still installed on this computer; the badge only warns you. Check the pack page in the Comfy Registry before you update or install it.</li>
+      </ul>
+      <h3>Disabled folders</h3>
+      <ul>
+        <li><strong>Disabled</strong> lists folders in <code>custom_nodes/.disabled</code> and folders in <code>custom_nodes</code> with a name that ends in <code>.disabled</code>. Hidden entries such as <code>.trash</code> are skipped. These folders are not active nodes and are not counted in the rings or totals.</li>
+        <li><strong>Also active</strong> means an active folder has the same base name (a trailing <code>@...</code> part is ignored), the same ComfyUI Manager pack id, or the same repository URL. <strong>Disabled only</strong> means no active copy was found.</li>
+        <li>Separate backup folders such as <code>disabled_custom_nodes</code> and <code>custom_nodes-disabled</code> are not read. The check reads data only and changes no files.</li>
+      </ul>
+      <h3>Load failures and duplicate installs</h3>
+      <ul>
+        <li><strong>Load failures</strong> reads only the newest ComfyUI log file (<code>logs/comfyui.log</code>). It looks for <code>IMPORT FAILED</code> and <code>Cannot import ... module for custom nodes</code> lines. The log is found in <code>Documents/ComfyUI/logs</code> or in a folder with <code>comfyui</code> in its name near your home, Documents or Desktop folder. To point to another log folder, set <code>COMFYUI_LOG_DIR</code> or <code>log_dir</code> in <code>config.json</code>.</li>
+        <li>Only the newest log is used. A folder that failed in an older run but loads now shows no failure.</li>
+        <li><strong>Duplicate installs</strong> groups active folders that share a ComfyUI Manager pack id or a repository URL. Two copies of the same pack can cause conflicts. This check does not remove or change a folder.</li>
       </ul>
       <h3>Local notes, ignore list, pins and history</h3>
       <ul>
@@ -266,6 +354,11 @@
           <li><strong>Git updates:</strong> git-based nodes whose remote repository has a newer commit.</li>
           <li><strong>ComfyUI Manager matches for git nodes:</strong> git nodes that also match a pack in ComfyUI Manager. The row shows an <strong>ComfyUI Manager</strong> badge with the pack id and latest version. The git status does not change.</li>
           <li><strong>ComfyUI Manager matches:</strong> folders that match a pack in ComfyUI Manager. The <strong>ComfyUI Manager</strong> tab shows installs from ComfyUI Manager (a <code>.tracking</code> file). The <strong>Manual</strong> tab shows folders with no <code>.git</code> and no <code>.tracking</code> file.</li>
+          <li><strong>Edit overlap:</strong> updates that change files you edited locally, on git nodes and ComfyUI Manager folders, with the file names.</li>
+          <li><strong>Comfy Registry status:</strong> flagged, banned, pending or deprecated status for the installed version or the newest version, on matched git nodes and ComfyUI Manager folders.</li>
+          <li><strong>Disabled folders:</strong> folders in <code>.disabled</code> or with a <code>.disabled</code> name, with a state that says if an active copy also exists.</li>
+          <li><strong>Load failures:</strong> active folders that the newest ComfyUI log says did not load, with the reason from the log.</li>
+          <li><strong>Duplicate installs:</strong> two or more active folders with the same repository URL or the same ComfyUI Manager pack id.</li>
         </ul>
         <p class="help-note">All checks are read-only. The tool never fetches, pulls, installs, removes or edits a node folder.</p>
       </section>
@@ -277,7 +370,7 @@
           <li>Click <strong>Settings</strong> to set or auto-detect the ComfyUI folder and the ports. Click <strong>Auto-detect</strong>, check the values, then click <strong>Save</strong>.</li>
           <li>Click a <strong>summary card</strong> to open its list with the filter already set.</li>
           <li>Click the round <strong>?</strong> button on a card or panel to read a short note about that part.</li>
-          <li>Click a <strong>row</strong> to expand it. The action tiles show what to do: <strong>Open on GitHub</strong> (GitHub icon), <strong>Update now</strong> (runs git pull in a terminal), or copy a command or pack id.</li>
+          <li>Click a <strong>row</strong> to expand it. The action tiles show: <strong>Ask AI about this update</strong>, <strong>Copy or run update</strong> (click copies the git command; hold 1.5 s and confirm runs it in a terminal), <strong>Safety scan</strong> and <strong>Safety tools</strong>. The <strong>Repo ↗</strong> link in the row opens the repository. The small 2×2 grid on the right has icon buttons for pin, ignore, copy pack name and open this row. Hover over a button to see what it does.</li>
           <li>Use the <strong>Copy</strong> tiles to copy a command or a pack id. Open <strong>Why it matches</strong> to see the evidence.</li>
           <li>Use <strong>Export JSON</strong> to download the full result file.</li>
         </ol>
@@ -295,13 +388,15 @@
           <dt>Summary cards</dt>
           <dd>Five totals: git updates available, git nodes up to date, non-git folders with a newer version in ComfyUI Manager, non-git installs that match a ComfyUI Manager pack, and non-git installs with no match. Each card is a shortcut to its list.</dd>
           <dt>Tabs</dt>
-          <dd><strong>All nodes</strong> lists every custom node folder in one table: git nodes, ComfyUI Manager installs and manual folders. Click a row to open it in its own tab. <strong>Git nodes</strong> lists git-based folders. <strong>ComfyUI Manager</strong> lists folders that ComfyUI Manager installed (a <code>.tracking</code> file). <strong>Manual</strong> lists folders that have no <code>.git</code> folder and no <code>.tracking</code> file.</dd>
+          <dd><strong>All nodes</strong> lists every active custom node folder in one table: git nodes, ComfyUI Manager installs and manual folders. Click a row to open it in its own tab. <strong>Git nodes</strong> lists git-based folders. <strong>ComfyUI Manager</strong> lists folders that ComfyUI Manager installed (a <code>.tracking</code> file). <strong>Manual</strong> lists folders that have no <code>.git</code> folder and no <code>.tracking</code> file. <strong>Disabled</strong> lists folders in <code>custom_nodes/.disabled</code> or with a <code>.disabled</code> name, and shows if an active copy also exists.</dd>
+          <dt>Load failures and Duplicates tabs</dt>
+          <dd><strong>Load failures</strong> reads the newest ComfyUI log file and lists active folders that failed to import, with the reason. A click on a folder opens it in its own tab. <strong>Duplicates</strong> groups active folders that share a repository URL or a ComfyUI Manager pack id. Each group lists its folders and the match reason. <strong>Disabled</strong> lists disabled folders and marks each one <strong>Also active</strong> when an active copy exists, or <strong>Disabled only</strong> when none was found. All three tabs are read-only.</dd>
           <dt>Search, filter chips and sort</dt>
-          <dd>The list tabs have a search box and chips that filter the rows. Git nodes, ComfyUI Manager and Manual also have a sort menu. The table count below the table shows how many rows are visible.</dd>
+          <dd>The list tabs have a search box and chips that filter the rows. Git nodes, ComfyUI Manager and Manual also have a sort menu. The <strong>Local edits</strong>, <strong>Has note</strong> and <strong>Load failed</strong> chips find folders with local edits, a local note, or a load failure in the newest ComfyUI log. The table count below the table shows how many rows are visible.</dd>
           <dt>Tables and detail rows</dt>
           <dd>The table shows the short result for each node. Click a row to see details: action tiles, paths, commits, warnings and match evidence. In the Git nodes tab, the detail row also shows pack information from ComfyUI Manager when the folder matches one.</dd>
           <dt>Action tiles</dt>
-          <dd>Each open row starts with tiles that show the possible actions. <strong>GitHub icon</strong> = open the repository in your browser. <strong>Copy icon</strong> = copy a terminal command. <strong>Box icon</strong> = pack id, click to copy. <strong>Shield icon</strong> = safety tools: run pip-audit and bandit checks (no files are changed).</dd>
+          <dd>Each open row starts with action tiles. <strong>Copy icon</strong> = copy the terminal command. <strong>AI icon</strong> = <strong>Ask AI about this update</strong>. <strong>Warning icon</strong> = <strong>Safety scan</strong>. <strong>Shield icon</strong> = <strong>Safety tools</strong>: run pip-audit and bandit checks (no files are changed). For a git node with an update, <strong>Copy or run update</strong> copies the pull command on click. Hold it for 1.5 s and confirm to run the update in a terminal. Open the repository with the <strong>Repo ↗</strong> link in the row. On the right is a small framed 2×2 grid of icon buttons: <strong>pin</strong>, <strong>ignore</strong>, <strong>copy pack name</strong> (when a pack matches) and <strong>open this row</strong>. Hover over a button to see what it does. Button colour shows the state: blue = pinned, amber = old pin, grey = ignored, dark = not set. The copy icon is blue when a pack name is available.</dd>
           <dt>AI assistant</dt>
           <dd>Optional. Enable it in <strong>Settings</strong>, choose <strong>Local</strong> or <strong>Online</strong>, test the connection, then pick a model. Use the floating chat button or the review action on a node. A review shows <strong>System facts (from git)</strong> first, then the AI fields: changes, risk, recommendation, reason, conflicts, evidence and limits. The server checks the recommendation against git facts and lists its checks under <strong>System checks</strong>. Open <strong>Message sent to the AI model</strong> to see the exact system and user text that was sent. The round <strong>?</strong> next to the section explains what data is sent to the model. <strong>Temperature</strong> and <strong>Max tokens</strong> control reply style and length.</dd>
           <dt>Notes, Ignore and Pin</dt>
@@ -312,6 +407,10 @@
           <dd>A round <strong>?</strong> button on each summary card and each panel opens a short note about that card or panel. Close it with ✕, Esc, or a click outside.</dd>
           <dt>ComfyUI Manager badge</dt>
           <dd>In the Git nodes tab, a blue <strong>ComfyUI Manager</strong> badge means the folder also matches a pack in ComfyUI Manager. It is extra information. It does not change the git status. The <strong>ComfyUI Manager</strong> chip shows only these nodes.</dd>
+          <dt>Edit overlap badge</dt>
+          <dd>On a git node with an update or a ComfyUI Manager folder with a newer version, an <strong>edit overlap</strong> badge means the update changes files that you edited locally. The badge shows the file names on the row; open the row to see the full list. It is read-only. Save or merge those files before you update.</dd>
+          <dt>Registry status badges</dt>
+          <dd>A <strong>flagged</strong>, <strong>banned</strong>, <strong>pending</strong> or <strong>deprecated</strong> badge shows a Comfy Registry status for your installed version or for the newest version. For example, <strong>flagged version</strong> means the Comfy Registry flags your installed version, and <strong>latest flagged</strong> means the newest version is flagged. The open row explains the status. ComfyUI Manager does not install flagged versions. This is read-only information from the ComfyUI Manager cache and <code>api.comfy.org</code>.</dd>
           <dt>Status badges</dt>
           <dd>Colours show the state: amber = update or review, green = up to date or matched, blue = local commits ahead, red = check failed, grey = no remote or no match.</dd>
           <dt>How the checks work</dt>

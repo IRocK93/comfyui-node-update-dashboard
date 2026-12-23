@@ -9,6 +9,8 @@ config.json
 config.json.tmp
 data/latest.json.tmp
 data/latest.prev.json.tmp
+data/registry_status_cache.json
+data/registry_status_cache.json.tmp
 
 # Local notes
 HANDOVER.md

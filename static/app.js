@@ -39,7 +39,9 @@ const GIT_FILTERS = [
   ['error', 'Check failed'],
   ['no-remote', 'No remote'],
   ['registry', 'ComfyUI Manager'],
-  ['dirty', 'Dirty'],
+  ['dirty', 'Local edits'],
+  ['has-note', 'Has note'],
+  ['load-failed', 'Load failed'],
   ['tag-behind', 'Tag behind'],
   ['pinned', 'Pinned'],
   ['ignored', 'Ignored'],
@@ -53,7 +55,9 @@ const GIT_CHIP_HELP = {
   error: 'The remote could not be read (network or repository problem).',
   'no-remote': 'No origin remote is configured.',
   registry: 'The folder also matches a pack in ComfyUI Manager.',
-  dirty: 'The folder has uncommitted changes in tracked files.',
+  dirty: 'The folder has uncommitted changes in tracked files, or the update touches files that you edited locally.',
+  'has-note': 'Folders that have a note in your local notes file.',
+  'load-failed': 'Folders that the newest ComfyUI log says did not load.',
   'tag-behind': 'The newest version tag on the remote is higher than your local version tag. This can happen when your branch is old or detached.',
   pinned: 'Nodes that you pinned to a version. Update alerts are muted while the node stays at that version.',
   ignored: 'Nodes that you hid from the lists. They are still checked. Use this chip to see them and show them again.',
@@ -68,8 +72,17 @@ const MANUAL_CHIP_HELP = {
   same: 'Local version equals the latest version in ComfyUI Manager.',
   newer: 'Local version is newer than the latest version in ComfyUI Manager.',
   unknown: 'Matched to a pack, but the local version cannot be read.',
+  'has-note': 'Folders that have a note in your local notes file.',
+  'local-edits': 'Folders whose newer pack version changes files that you edited locally (edit overlap).',
+  'load-failed': 'Folders that the newest ComfyUI log says did not load.',
   pinned: 'Manual folders that you pinned to a version. “Update available” alerts are muted while the version stays the same.',
   ignored: 'Manual folders that you hid from the lists. Use this chip to see them and show them again.',
+};
+
+const DISABLED_CHIP_HELP = {
+  all: 'Show every disabled folder.',
+  'also-active': 'Disabled folders that also have an active copy with the same base name, pack id or repository URL.',
+  only: 'Disabled folders with no active copy.',
 };
 
 const VERSION_STATE = {
@@ -113,6 +126,37 @@ function tile({ icon, title, sub, href, copy, action, tone, hold }) {
   if (hold) return `<button class="action-tile hold-update holdable ${tone || ''}" type="button" data-hold-update="${esc(hold)}" title="Hold for 1.5 seconds to run">${inner}<span class="hold-gauge"></span></button>`;
   if (action) return `<button class="action-tile action-btn ${aiReview ? 'ai-review' : ''} ${tone || ''}" type="button" data-action="${esc(action)}" title="${esc(title)}">${inner}</button>`;
   return `<div class="action-tile static ${tone || ''}">${inner}</div>`;
+}
+
+function quickAction({ icon, label, tip, href, copy, action, cls }) {
+  const inner = ICONS[icon] || '';
+  const attr = `class="quick-btn ${cls || ''}" title="${esc(tip)}" aria-label="${esc(label)}"`;
+  if (href) return `<a ${attr} href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+  if (copy) return `<button ${attr} type="button" data-copy="${esc(copy)}">${inner}</button>`;
+  return `<button ${attr} type="button" data-action="${esc(action)}">${inner}</button>`;
+}
+
+function quickControls({ name, pin, pinOn, ignored, pinnedAt, current, packId, rowUrl, folderWord = 'node' }) {
+  const out = [];
+  const pinTip = !pin
+    ? `Pin at this version. Mute update alerts while the folder stays at ${current}.`
+    : pinOn
+      ? `Pinned at ${pinnedAt}. Remove pin.`
+      : `Old pin: ${pinnedAt}. The folder is now at ${current}. Remove pin, then pin again to update it.`;
+  const pinCls = !pin ? '' : (pinOn ? 'pinned' : 'pinned stale');
+  out.push(quickAction({ icon: 'pin', label: pin ? 'Remove pin' : 'Pin at this version', tip: pinTip, action: (pin ? 'unpin:' : 'pin:') + name, cls: pinCls }));
+  const ignLabel = ignored ? `Show this ${folderWord} again` : `Ignore this ${folderWord}`;
+  const ignTip = ignored ? `Ignored. Click to show this ${folderWord} again.` : `Ignore this ${folderWord}. Hide it from the lists. You can undo this.`;
+  out.push(quickAction({ icon: ignored ? 'eye' : 'eyeOff', label: ignLabel, tip: ignTip, action: (ignored ? 'unignore:' : 'ignore:') + name, cls: ignored ? 'ignored' : '' }));
+  if (packId) out.push(quickAction({ icon: 'copy', label: `Copy pack name ${packId}`, tip: `Copy pack name: ${packId}`, copy: packId, cls: 'copy-pack copy-btn' }));
+  else out.push('<span class="quick-spacer" aria-hidden="true"></span>');
+  out.push(quickAction({ icon: 'link', label: 'Open this row in a new tab', tip: 'Open this row in a new tab.', href: rowUrl, cls: 'open-row' }));
+  return `<div class="quick-actions" role="group" aria-label="Quick actions">${out.join('')}</div>`;
+}
+
+function actionBar(tilesHtml, quick) {
+  const tiles = tilesHtml.length ? `<div class="action-tiles">${tilesHtml.join('')}</div>` : '';
+  return `<div class="actions">${tiles}${quick}</div>`;
 }
 
 const hint = (icon, tone, text) => `<p class="hint ${tone || ''}"><span class="hint-ico">${ICONS[icon] || ''}</span><span>${text}</span></p>`;
@@ -213,22 +257,37 @@ const INFO = {
   'panel-all': {
     title: 'All nodes',
     sub: 'All nodes panel',
-    body: '<p>Each row is one custom node folder: a git node, a ComfyUI Manager install, or a manual folder. Use the chips to filter by source, or the search box to find a folder by name, pack or repository.</p><p>Click a row to open it in its own tab with the search filled in and the row open.</p>',
+    body: '<p>Each row is one custom node folder: a git node, a ComfyUI Manager install, or a manual folder. Use the chips to filter by source, or the search box to find a folder by name, pack or repository. Extra chips can show folders with a note, with local edits, or with a load failure.</p><p>Click a row to open it in its own tab with the search filled in and the row open.</p>',
   },
   'panel-git': {
     title: 'Git-based custom nodes',
     sub: 'Git nodes panel',
-    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote. This compares commits in your branch with the remote branch head.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Version tags</strong>: your local version tag and the newest version tag on the remote (for example <code>v1.2.3</code>). Open a row to see them. Tags with a suffix like <code>-beta</code> are ignored.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>tag behind</strong> = your local tag is older than the newest remote tag; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>Copy icon</strong> = copy the git command.</p>',
+    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote. This compares commits in your branch with the remote branch head.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Version tags</strong>: your local version tag and the newest version tag on the remote (for example <code>v1.2.3</code>). Open a row to see them. Tags with a suffix like <code>-beta</code> are ignored.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>tag behind</strong> = your local tag is older than the newest remote tag; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager. The <strong>edit overlap</strong> badge means the update changes files that you edited locally; the file names are shown below the folder name. <strong>Flagged</strong> or <strong>deprecated</strong> badges come from the Comfy Registry status of your installed version or the newest version.</li><li><strong>Chips</strong>: <strong>Local edits</strong> = uncommitted changes or an edit overlap; <strong>Has note</strong> = a local note exists; <strong>Load failed</strong> = the newest ComfyUI log lists the folder.</li></ul><p>Click a row to open it. The <strong>Repo ↗</strong> link opens the repository. The action tiles show: <strong>AI icon</strong> = Ask AI about this update, <strong>Copy icon</strong> = copy the update command (hold 1.5 s and confirm to run it), <strong>Warning icon</strong> = safety scan, <strong>Shield icon</strong> = safety tools. On the right, the small framed 2×2 grid has icon buttons for pin, ignore, copy pack name and open this row. Hover over a button to see what it does.</p>',
   },
   'panel-manager': {
     title: 'ComfyUI Manager installs',
     sub: 'ComfyUI Manager panel',
-    body: '<p>Each row is one folder that ComfyUI Manager installed by ComfyUI Manager (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>Box icon</strong> = copy the pack id.</p>',
+    body: '<p>Each row is one folder that ComfyUI Manager installed by ComfyUI Manager (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li><li><strong>Edit overlap</strong>: the update changes files that you edited locally. The row shows an <strong>edit overlap</strong> badge and the file names. The check compares the folder with the installed pack version and the next pack version.</li><li><strong>Comfy Registry status</strong>: a <strong>flagged</strong>, <strong>banned</strong> or <strong>deprecated</strong> badge shows a status from the Comfy Registry for your installed version or the newest version. The open row explains it. ComfyUI Manager does not install flagged versions.</li><li><strong>Chips</strong>: <strong>Has note</strong>, <strong>Local edits</strong> and <strong>Load failed</strong> filter the list.</li></ul><p>Click a row to open it. The <strong>Repo ↗</strong> link opens the repository. When the folder has a repository link, an <strong>AI icon</strong> tile starts Ask AI about this update. On the right, the small framed 2×2 grid has icon buttons for pin, ignore, copy pack name and open this row. Hover over a button to see what it does.</p>',
   },
   'panel-manual': {
     title: 'Manual folders',
     sub: 'Manual folders panel',
-    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>Box icon</strong> = copy the pack id.</p>',
+    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The <strong>Repo ↗</strong> link opens the repository. When the folder has a repository link, an <strong>AI icon</strong> tile starts Ask AI about this update. On the right, the small framed 2×2 grid has icon buttons for pin, ignore, copy pack name and open this row. Hover over a button to see what it does.</p>',
+  },
+  'panel-disabled': {
+    title: 'Disabled folders',
+    sub: 'Disabled folders panel',
+    body: '<p>Each row is a folder that ComfyUI does not load: a folder inside <code>custom_nodes/.disabled</code>, or a folder with a name that ends in <code>.disabled</code>. Hidden folders such as <code>.trash</code> are skipped. Separate backup folders such as <code>disabled_custom_nodes</code> are not read.</p><ul><li><strong>State</strong>: <strong>Also active</strong> means an active folder has the same base name (a trailing <code>@...</code> part is ignored), the same ComfyUI Manager pack id, or the same repository URL. <strong>Disabled only</strong> means no active copy was found.</li><li><strong>Active copy</strong>: the active folders that match. Click one to open it in its own tab.</li><li><strong>Pack</strong>: the Comfy Registry pack for the folder name or <code>pyproject.toml</code>, if there is a match.</li><li><strong>Local version</strong>: the <code>pyproject.toml</code> version, or the newest version tag when the folder is a git folder.</li></ul><p>Disabled folders are not counted as active nodes. No files change.</p>',
+  },
+  'panel-load-failures': {
+    title: 'Load failures',
+    sub: 'Load failures panel',
+    body: '<p>Each row is one active node folder that the newest ComfyUI log says did not load.</p><ul><li><strong>Log file</strong>: the newest ComfyUI log that the checker found. It looks in <code>Documents/ComfyUI/logs</code> and in folders with <code>comfyui</code> in the name near your home, Documents or Desktop folder.</li><li><strong>Reason</strong>: the text after <code>Cannot import ... module for custom nodes:</code>. A folder with only an <code>(IMPORT FAILED)</code> line shows no reason.</li><li><strong>Source</strong>: Git, ComfyUI Manager or Manual. Click a folder to open it in its own tab.</li></ul><p>Only the newest log is read. No files change. A missing dependency or a broken import usually appears here after ComfyUI starts.</p>',
+  },
+  'panel-duplicates': {
+    title: 'Duplicate installs',
+    sub: 'Duplicate installs panel',
+    body: '<p>Each row is a group of two or more active folders that share a repository URL or a ComfyUI Manager pack id.</p><ul><li><strong>Folders</strong>: the active folders in the group, with their source and local version or commit. Click a folder to open it in its own tab.</li><li><strong>Why duplicate</strong>: the shared pack id or repository URL.</li><li><strong>Repository</strong>: the shared repository link.</li></ul><p>Two copies of the same pack can cause conflicts or load errors. This check does not remove or change a folder.</p>',
   },
   'panel-history': {
     title: 'Check history',
@@ -281,6 +340,10 @@ const state = {
   manualFilter: 'all',
   manualQuery: '',
   manualSort: 'matched-first',
+  loadFailuresQuery: '',
+  duplicatesQuery: '',
+  disabledQuery: '',
+  disabledFilter: 'all',
   expanded: new Set(),
   infoTrigger: null,
   settings: null,
@@ -341,7 +404,7 @@ async function boot() {
   // Parse hash like #git or #manual, optionally with ?q=searchterm
   const hash = (location.hash || '').replace(/^#/, '');
   const [tabPart, queryPart] = hash.split('?');
-  const tab = (tabPart === 'all' || tabPart === 'manager' || tabPart === 'manual' || tabPart === 'changes' || tabPart === 'history') ? tabPart : 'git';
+  const tab = tabPart || 'git';
   setTab(tab);
   const params = new URLSearchParams(queryPart || '');
   const q = params.get('q');
@@ -350,6 +413,7 @@ async function boot() {
     else if (tab === 'all') { state.allQuery = q; const el = $('#all-search'); if (el) el.value = q; }
     else if (tab === 'manager') { state.managerQuery = q; const el = $('#manager-search'); if (el) el.value = q; }
     else if (tab === 'manual') { state.manualQuery = q; const el = $('#manual-search'); if (el) el.value = q; }
+    else if (tab === 'disabled') { state.disabledQuery = q; const el = $('#disabled-search'); if (el) el.value = q; }
   }
   try {
     try { state.settings = await api('/api/settings'); if (state.settings) { state.ai = state.settings.ai || null; updateAiStatus(state.ai); } } catch (err) { state.settings = null; }
@@ -439,6 +503,12 @@ function updateProgress(s) {
       text = 'Scanning custom node folders…';
     } else if (s.phase === 'manual') {
       text = 'Matching folders to ComfyUI Manager…';
+    } else if (s.phase === 'status') {
+      text = `Checking Comfy Registry status… ${s.done} / ${s.total}`;
+      pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+    } else if (s.phase === 'overlap') {
+      text = `Checking local edits against updates… ${s.done} / ${s.total}`;
+      pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
     } else if (s.phase === 'done') {
       text = 'Finishing…';
     } else if (s.phase === 'starting') {
@@ -505,6 +575,9 @@ function renderAll() {
   renderManual('manager');
   renderChanges();
   renderHistory();
+  renderLoadFailures();
+  renderDuplicates();
+  renderDisabled();
 }
 
 function renderMeta(d) {
@@ -519,6 +592,12 @@ function renderMeta(d) {
     if (mcEmpty) mcEmpty.textContent = '–';
     $('#tab-count-manual').textContent = '–';
     $('#tab-count-changes').textContent = '–';
+    const lfEmpty = $('#tab-count-load-failures');
+    if (lfEmpty) lfEmpty.textContent = '–';
+    const dupEmpty = $('#tab-count-duplicates');
+    if (dupEmpty) dupEmpty.textContent = '–';
+    const disEmpty = $('#tab-count-disabled');
+    if (disEmpty) disEmpty.textContent = '–';
     return;
   }
   const t = d.totals;
@@ -536,6 +615,12 @@ function renderMeta(d) {
       (ch.version_state_changes || []).length + (ch.dirty_changes || []).length;
   }
   $('#tab-count-changes').textContent = changeCount;
+  const lfCountEl = $('#tab-count-load-failures');
+  if (lfCountEl) lfCountEl.textContent = d.load_failures ? (d.load_failures.items || []).length : '–';
+  const dupCountEl = $('#tab-count-duplicates');
+  if (dupCountEl) dupCountEl.textContent = d.duplicates ? (d.duplicates.groups || []).length : '–';
+  const disCountEl = $('#tab-count-disabled');
+  if (disCountEl) disCountEl.textContent = d.disabled ? (d.disabled.items || []).length : '–';
   const ignoredTotal = (state.local.ignored || []).length;
   $('#meta-line').textContent = `${t.active_nodes} active nodes · ${t.git} git · ${t.manager_registry} ComfyUI Manager · ${t.manual} manual${ignoredTotal ? ` · ${ignoredTotal} ignored` : ''}`;
 }
@@ -885,7 +970,7 @@ function renderCards(d) {
   el.innerHTML = `<div class="stats-grid">${panels.join('')}</div><div class="attn-strip">${attnHtml}</div>`;
 }
 function setTab(tab) {
-  if (tab !== 'all' && tab !== 'manager' && tab !== 'manual' && tab !== 'changes' && tab !== 'history') tab = 'git';
+  if (tab !== 'all' && tab !== 'manager' && tab !== 'manual' && tab !== 'disabled' && tab !== 'load-failures' && tab !== 'duplicates' && tab !== 'changes' && tab !== 'history') tab = 'git';
   state.tab = tab;
   $$('.tab').forEach((b) => {
     const on = b.dataset.tab === state.tab;
@@ -898,6 +983,10 @@ function setTab(tab) {
   $('#panel-manual').classList.toggle('hidden', state.tab !== 'manual');
   $('#panel-changes').classList.toggle('hidden', state.tab !== 'changes');
   $('#panel-history').classList.toggle('hidden', state.tab !== 'history');
+  $('#panel-load-failures').classList.toggle('hidden', state.tab !== 'load-failures');
+  $('#panel-duplicates').classList.toggle('hidden', state.tab !== 'duplicates');
+  const disPanel = $('#panel-disabled');
+  if (disPanel) disPanel.classList.toggle('hidden', state.tab !== 'disabled');
   try {
     const hash = state.tab === 'git' ? '#git' : '#' + state.tab;
     history.replaceState(null, '', hash);
@@ -907,6 +996,9 @@ function setTab(tab) {
   if (state.tab === 'manual') { renderManualChips(); renderManual(); }
   if (state.tab === 'changes') renderChanges();
   if (state.tab === 'history') renderHistory();
+  if (state.tab === 'load-failures') renderLoadFailures();
+  if (state.tab === 'duplicates') renderDuplicates();
+  if (state.tab === 'disabled') renderDisabled();
 }
 
 function toggleExpand(key) {
@@ -926,9 +1018,21 @@ function renderGitChips() {
   const gc = gs.counts;
   const total = d ? gs.total : 0;
   const regCount = d ? gs.registry : 0;
+  let localEdits = 0, noteCount = 0, loadFailedCount = 0;
+  if (d) {
+    const failed = loadFailedNames();
+    for (const it of d.git.items) {
+      if (isIgnored(it.name)) continue;
+      if (hasLocalEdits(it, 'git')) localEdits++;
+      if (noteFor(it.name)) noteCount++;
+      if (failed.has(it.name)) loadFailedCount++;
+    }
+  }
   const chips = GIT_FILTERS.filter(([key]) => {
     if (key === 'no-remote') return (gc['no-remote'] || 0) > 0;
     if (key === 'registry') return regCount > 0;
+    if (key === 'has-note') return noteCount > 0;
+    if (key === 'load-failed') return loadFailedCount > 0;
     if (key === 'tag-behind') return gs.tagBehind > 0;
     if (key === 'pinned') return gs.pinned > 0;
     if (key === 'ignored') return gs.ignored > 0;
@@ -936,7 +1040,7 @@ function renderGitChips() {
   });
   if (!chips.some(([key]) => key === state.gitFilter)) state.gitFilter = 'all';
   $('#git-chips').innerHTML = chips.map(([key, label]) => {
-    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? gs.dirty : key === 'tag-behind' ? gs.tagBehind : key === 'ignored' ? gs.ignored : key === 'pinned' ? gs.pinned : (gc[key] || 0);
+    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? localEdits : key === 'has-note' ? noteCount : key === 'load-failed' ? loadFailedCount : key === 'tag-behind' ? gs.tagBehind : key === 'ignored' ? gs.ignored : key === 'pinned' ? gs.pinned : (gc[key] || 0);
     const active = state.gitFilter === key;
     const cls = ['chip'];
     if (active) cls.push('active');
@@ -950,6 +1054,7 @@ function gitFiltered() {
   if (!d) return [];
   const q = state.gitQuery.trim().toLowerCase();
   const rank = { 'update-available': 0, 'pinned': 1, 'error': 2, 'local-ahead': 3, 'up-to-date': 4, 'no-remote': 5 };
+  const failed = loadFailedNames();
   const rows = d.git.items.filter((it) => {
     const ignored = isIgnored(it.name);
     if (state.gitFilter === 'ignored') {
@@ -961,7 +1066,11 @@ function gitFiltered() {
       } else if (state.gitFilter === 'registry') {
         if (!it.registry) return false;
       } else if (state.gitFilter === 'dirty') {
-        if (!it.dirty) return false;
+        if (!hasLocalEdits(it, 'git')) return false;
+      } else if (state.gitFilter === 'has-note') {
+        if (!noteFor(it.name)) return false;
+      } else if (state.gitFilter === 'load-failed') {
+        if (!failed.has(it.name)) return false;
       } else if (state.gitFilter === 'tag-behind') {
         if (it.tag_status !== 'behind') return false;
       } else if (state.gitFilter !== 'all' && gitEffective(it) !== state.gitFilter) return false;
@@ -974,6 +1083,7 @@ function gitFiltered() {
       it.name, it.remote, it.branch, it.status, st.label || '',
       it.local_tag, it.remote_tag,
       pack.id, pack.name, pack.version, (reg.evidence || []).join(' '),
+      registryWarnList(it).map((w) => w.label).join(' '),
       noteFor(it.name),
     ].join(' ').toLowerCase().includes(q);
   });
@@ -995,6 +1105,126 @@ function gitFiltered() {
   return rows;
 }
 
+function editOverlapLine(it) {
+  const o = it && it.edit_overlap;
+  const files = (o && o.files) || [];
+  if (!files.length) return '';
+  const total = o.total || files.length;
+  const names = files.slice(0, 3);
+  const rest = total - names.length;
+  const tip = `The update changes ${total} file${total === 1 ? '' : 's'} that you edited locally:\n` +
+    files.join('\n') + (total > files.length ? `\n... and ${total - files.length} more` : '');
+  return `<div class="overlap-line" title="${esc(tip)}"><span class="mini-badge warn">edit overlap</span><span class="overlap-files mono">${esc(names.join(', '))}${rest > 0 ? ` +${rest} more` : ''}</span></div>`;
+}
+
+function editOverlapDetail(it) {
+  const o = it && it.edit_overlap;
+  const files = (o && o.files) || [];
+  if (!files.length) return '';
+  const total = o.total || files.length;
+  const more = total > files.length ? ` and ${total - files.length} more` : '';
+  return `<div class="callout amber"><strong>Update touches your local edits (${total}).</strong> These files that you edited locally also change in this update: ${files.map((f) => `<code>${esc(f)}</code>`).join(', ')}${more}. Save or merge your edits before you update.</div>`;
+}
+
+function overlapTotal(it) {
+  const o = it && it.edit_overlap;
+  return o ? (Number(o.total) || (o.files || []).length || 0) : 0;
+}
+
+function hasLocalEdits(it, source) {
+  if (!it) return false;
+  if (source === 'git') return !!it.dirty || overlapTotal(it) > 0;
+  return overlapTotal(it) > 0;
+}
+
+function loadFailedNames() {
+  const items = (state.data && state.data.load_failures && state.data.load_failures.items) || [];
+  return new Set(items.map((x) => x && x.name).filter(Boolean));
+}
+
+const REG_STATUS_LABEL = {
+  NodeStatusActive: 'Active',
+  NodeStatusBanned: 'Banned',
+  NodeStatusDeleted: 'Deleted',
+  NodeVersionStatusActive: 'Active',
+  NodeVersionStatusFlagged: 'Flagged',
+  NodeVersionStatusBanned: 'Banned',
+  NodeVersionStatusPending: 'Pending',
+  NodeVersionStatusDeleted: 'Deleted',
+};
+const regStatusLabel = (value) => REG_STATUS_LABEL[value] || String(value || '').replace(/^Node(?:Version)?Status/, '') || 'Unknown';
+const regStatusCls = (value) => ['flagged', 'banned', 'deleted'].includes(regStatusLabel(value).toLowerCase()) ? 'danger' : 'warn';
+const regVerKey = (value) => String(value || '').trim().replace(/^[vV](?=\d)/, '').toLowerCase();
+
+function registryWarnList(it) {
+  const rs = it && it.registry_status;
+  if (!rs) return [];
+  const out = [];
+  const packStatus = String(rs.pack_status || '');
+  if (packStatus && packStatus !== 'NodeStatusActive') {
+    const label = regStatusLabel(packStatus).toLowerCase();
+    out.push({ cls: regStatusCls(packStatus), label: `pack ${label}`, tip: `The Comfy Registry marks this pack as ${label}.` });
+  }
+  const installed = String(rs.installed_version || '');
+  const latest = String(rs.latest_version || '');
+  const sameVer = !!installed && !!latest && regVerKey(installed) === regVerKey(latest);
+  const instStatus = String(rs.installed_status || '');
+  const instBad = !!(installed && instStatus && instStatus !== 'NodeVersionStatusActive');
+  if (instBad) {
+    const label = regStatusLabel(instStatus).toLowerCase();
+    out.push({ cls: regStatusCls(instStatus), label: `${label} version`, tip: `The Comfy Registry marks your installed version ${installed} as ${label}.` });
+  }
+  if (installed && rs.installed_deprecated && !instBad) {
+    out.push({ cls: 'warn', label: 'version deprecated', tip: `The Comfy Registry marks your installed version ${installed} as deprecated.` });
+  }
+  const latestStatus = String(rs.latest_status || '');
+  const latestBad = !!(latestStatus && latestStatus !== 'NodeVersionStatusActive');
+  if (!sameVer && latestBad) {
+    const label = regStatusLabel(latestStatus).toLowerCase();
+    out.push({ cls: regStatusCls(latestStatus), label: `latest ${label}`, tip: `The newest version ${latest || 'in the Comfy Registry'} is ${label}. Do not update to it until it is cleared.` });
+  }
+  if (!sameVer && rs.latest_deprecated && !latestBad) {
+    out.push({ cls: 'warn', label: 'latest deprecated', tip: `The newest version ${latest || 'in the Comfy Registry'} is marked deprecated.` });
+  }
+  return out;
+}
+
+function registryWarnBadges(it) {
+  return registryWarnList(it).map((w) => `<span class="mini-badge ${w.cls}" title="${esc(w.tip)}">${esc(w.label)}</span>`).join('');
+}
+
+function registryWarnDetail(it) {
+  const rs = it && it.registry_status;
+  const warns = registryWarnList(it);
+  if (!rs || !warns.length) return '';
+  const sent = [];
+  const packStatus = String(rs.pack_status || '');
+  if (packStatus && packStatus !== 'NodeStatusActive') {
+    sent.push(`The Comfy Registry marks this pack as <strong>${esc(regStatusLabel(packStatus).toLowerCase())}</strong>.`);
+  }
+  const installed = String(rs.installed_version || '');
+  const latest = String(rs.latest_version || '');
+  const sameVer = !!installed && !!latest && regVerKey(installed) === regVerKey(latest);
+  const instStatus = String(rs.installed_status || '');
+  if (installed && ((instStatus && instStatus !== 'NodeVersionStatusActive') || rs.installed_deprecated)) {
+    const bits = [];
+    if (instStatus && instStatus !== 'NodeVersionStatusActive') bits.push(`status <strong>${esc(regStatusLabel(instStatus))}</strong>`);
+    if (rs.installed_deprecated) bits.push('<strong>deprecated</strong>');
+    sent.push(`Your installed version <code>${esc(installed)}</code>: ${bits.join(', ')}.`);
+  }
+  const latestStatus = String(rs.latest_status || '');
+  if (!sameVer && ((latestStatus && latestStatus !== 'NodeVersionStatusActive') || rs.latest_deprecated)) {
+    const bits = [];
+    if (latestStatus && latestStatus !== 'NodeVersionStatusActive') bits.push(`status <strong>${esc(regStatusLabel(latestStatus))}</strong>`);
+    if (rs.latest_deprecated) bits.push('<strong>deprecated</strong>');
+    sent.push(`The newest version in the Comfy Registry${latest ? ` (<code>${esc(latest)}</code>)` : ''}: ${bits.join(', ')}.`);
+  }
+  if (!sent.length) return '';
+  const danger = warns.some((w) => w.cls === 'danger');
+  const flagged = warns.some((w) => w.label.includes('flagged'));
+  return `<div class="callout ${danger ? 'red' : 'amber'}"><strong>Comfy Registry status.</strong> ${sent.join(' ')}${flagged ? ' ComfyUI Manager does not install flagged versions.' : ''} Check the pack before you update or install it.</div>`;
+}
+
 function gitRow(it) {
   const ignored = isIgnored(it.name);
   const eff = ignored ? it.status : gitEffective(it);
@@ -1011,7 +1241,8 @@ function gitRow(it) {
       <td class="mono num">${regPack ? fmtCount(regPack.downloads) : '–'}</td>
       <td class="mono num">${regPack ? fmtCount(regPack.github_stars) : '–'}</td>
       <td class="col-node">
-        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.tag_status === 'behind' ? `<span class="mini-badge warn" title="Local tag ${esc(it.local_tag || 'unknown')}, newest remote tag ${esc(it.remote_tag || 'unknown')}. The branch check compares commits only.">tag behind</span>` : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'git') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'git'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.tag_status === 'behind' ? `<span class="mini-badge warn" title="Local tag ${esc(it.local_tag || 'unknown')}, newest remote tag ${esc(it.remote_tag || 'unknown')}. The branch check compares commits only.">tag behind</span>` : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'git') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'git'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}${registryWarnBadges(it)}
+        ${editOverlapLine(it)}
       </td>
       <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
       <td>${branch}</td>
@@ -1038,29 +1269,20 @@ function gitDetail(it) {
     }
   }
   const reg = it.registry;
-  if (reg && reg.pack) {
-    actions.push(tile({ icon: 'registry', title: `Pack ${reg.pack.id}`, sub: `Latest version ${reg.pack.version || 'unknown'} · click to copy id`, copy: reg.pack.id }));
-  }
   // Safety scan tile
   actions.push(tile({ icon: 'warn', title: 'Safety scan', sub: 'AI security review', action: 'safety-review:' + it.name }));
   // Safety tools tile
   actions.push(tile({ icon: 'shield', title: 'Safety tools', sub: 'run pip-audit and bandit checks', action: 'safety-tools-run:' + it.name }));
-  // Local controls: pin and ignore. Both can be undone.
-  if (ignored) {
-    actions.push(tile({ icon: 'eye', title: 'Show this node again', sub: 'Remove it from the ignore list', action: 'unignore:' + it.name }));
-  } else {
-    if (pin && !pinOn) {
-      actions.push(tile({ icon: 'pin', title: 'Pin again at this version', sub: `Old pin: ${pinLabel(pin)}`, action: 'pin:' + it.name }));
-    } else if (!pin) {
-      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute update alerts while the folder stays at ${(it.local_head || '').slice(0, 7) || 'this commit'}`, action: 'pin:' + it.name }));
-    }
-    if (pin) actions.push(tile({ icon: 'pin', title: 'Remove pin', sub: `Pinned at ${pinLabel(pin)}`, action: 'unpin:' + it.name }));
-    actions.push(tile({ icon: 'eyeOff', title: 'Ignore this node', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
-  }
-  // Row link tile
+  // Compact quick actions: pin, ignore, copy pack name and open row.
   const rowUrl = location.origin + location.pathname + '#git?q=' + encodeURIComponent(it.name);
-  actions.push(tile({icon:'link', title:'Open this row', sub:'In a new tab', href: rowUrl}));
-  if (actions.length) parts.push(`<div class="actions">${actions.join('')}</div>`);
+  const quick = quickControls({
+    name: it.name, pin, pinOn, ignored,
+    pinnedAt: pin ? pinLabel(pin) : '',
+    current: (it.local_head || '').slice(0, 7) || 'this commit',
+    packId: reg && reg.pack ? reg.pack.id : '',
+    rowUrl, folderWord: 'node',
+  });
+  if (actions.length || quick) parts.push(actionBar(actions, quick));
 
   if (it.status === 'error') {
     parts.push(`<div class="callout red"><strong>Remote check failed.</strong> ${esc(it.error || 'Unknown error')}<br>Check the remote URL or your network connection, then refresh.</div>`);
@@ -1068,6 +1290,10 @@ function gitDetail(it) {
   if (it.dirty) {
     parts.push(hint('warn', 'amber', '<strong>Local changes.</strong> Save or stash uncommitted files before you pull.'));
   }
+  const overlapHtml = editOverlapDetail(it);
+  if (overlapHtml) parts.push(overlapHtml);
+  const regWarnHtml = registryWarnDetail(it);
+  if (regWarnHtml) parts.push(regWarnHtml);
   const defaultShort = String(it.default_branch || '').replace(/^refs\/heads\//, '');
   if (it.note && !it.detached) parts.push(hint('warn', 'grey', esc(it.note)));
   if (it.tag_status === 'behind') {
@@ -1086,7 +1312,7 @@ function gitDetail(it) {
     parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The update alert is muted. Remove the pin to see it as an update again.`));
   }
   if (ignored) {
-    parts.push(hint('warn', 'grey', 'This node is on your ignore list. It is hidden from the lists. Use the Show this node again tile to undo.'));
+    parts.push(hint('warn', 'grey', 'This node is on your ignore list. It is hidden from the lists. Use the Show this node again button to undo.'));
   }
   parts.push(...historyHints(it.name, 'git'));
 
@@ -1160,6 +1386,19 @@ function renderManualChips(source = 'manual') {
   if (ms.same) chips.push(['same', 'Up to date', ms.same]);
   if (ms.newer) chips.push(['newer', 'Local newer', ms.newer]);
   if (ms.unknown) chips.push(['unknown', 'Unknown version', ms.unknown]);
+  let noteCount = 0, editsCount = 0, failedCount = 0;
+  if (d) {
+    const failed = loadFailedNames();
+    for (const it of d.manual.items) {
+      if (nonGitGroup(it) !== p || isIgnored(it.name)) continue;
+      if (noteFor(it.name)) noteCount++;
+      if (hasLocalEdits(it, p)) editsCount++;
+      if (failed.has(it.name)) failedCount++;
+    }
+  }
+  if (noteCount) chips.push(['has-note', 'Has note', noteCount]);
+  if (editsCount) chips.push(['local-edits', 'Local edits', editsCount]);
+  if (failedCount) chips.push(['load-failed', 'Load failed', failedCount]);
   if (ms.pinned) chips.push(['pinned', 'Pinned', ms.pinned]);
   if (ms.ignored) chips.push(['ignored', 'Ignored', ms.ignored]);
   if (!chips.some(([key]) => key === state[filterKey])) state[filterKey] = 'all';
@@ -1181,6 +1420,7 @@ function manualFiltered(source = 'manual') {
   const sortKey = p + 'Sort';
   const q = state[p + 'Query'].trim().toLowerCase();
   const flt = state[filterKey];
+  const failed = loadFailedNames();
   const rows = d.manual.items.filter((it) => {
     if (nonGitGroup(it) !== p) return false;
     const ignored = isIgnored(it.name);
@@ -1191,7 +1431,10 @@ function manualFiltered(source = 'manual') {
       const vs = manualEffective(it);
       if (flt === 'pinned') {
         if (!pinActive(it.name, it, 'manual')) return false;
-      } else if (flt === 'matched' && !it.matched) return false;
+      }       else if (flt === 'has-note' && !noteFor(it.name)) return false;
+      else if (flt === 'local-edits' && !hasLocalEdits(it, p)) return false;
+      else if (flt === 'load-failed' && !failed.has(it.name)) return false;
+      else if (flt === 'matched' && !it.matched) return false;
       else if (flt === 'unmatched' && it.matched) return false;
       else if (flt === 'review' && !(it.matched && (it.confidence === 'review' || vs === 'review'))) return false;
       else if (flt === 'unknown' && !(it.matched && (vs === 'local-version-unknown' || vs === 'unknown'))) return false;
@@ -1203,6 +1446,7 @@ function manualFiltered(source = 'manual') {
       it.name, pack.id, pack.name, pack.version,
       (it.evidence || []).join(' '),
       it.local && it.local.project_name,
+      registryWarnList(it).map((w) => w.label).join(' '),
       noteFor(it.name),
     ].join(' ').toLowerCase().includes(q);
   });
@@ -1257,7 +1501,8 @@ function manualRow(it, source = 'manual') {
       <td class="mono num">${pack ? fmtCount(pack.downloads) : '–'}</td>
       <td class="mono num">${pack ? fmtCount(pack.github_stars) : '–'}</td>
       <td class="col-node">
-        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'manual') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'manual'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'manual') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'manual'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}${registryWarnBadges(it)}
+        ${editOverlapLine(it)}
       </td>
       <td>${badge}</td>
       <td>${pack ? `<div class="pack-name">${esc(pack.name || pack.id)}</div><div class="pack-id mono">${esc(pack.id)}</div>` : '<span class="muted">–</span>'}</td>
@@ -1283,25 +1528,16 @@ function manualDetail(it, source = 'manual') {
   const repoUrl = pack ? safeUrl(pack.repository) : '';
 
   if (repoUrl) actions.push(tile({ icon: 'ai', title: 'Ask AI about this update', sub: shortRepo(repoUrl), action: 'ai-review:' + it.name }));
-  if (it.matched && pack) {
-    actions.push(tile({ icon: 'registry', title: `Pack ${pack.id}`, sub: `Latest version ${pack.version || 'unknown'} · click to copy id`, copy: pack.id }));
-  }
-  // Local controls: pin and ignore. Both can be undone.
-  if (ignored) {
-    actions.push(tile({ icon: 'eye', title: 'Show this folder again', sub: 'Remove it from the ignore list', action: 'unignore:' + it.name }));
-  } else {
-    if (pin && !pinOn) {
-      actions.push(tile({ icon: 'pin', title: 'Pin again at this version', sub: `Old pin: ${pinLabel(pin)}`, action: 'pin:' + it.name }));
-    } else if (!pin) {
-      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute “Update available” alerts while the folder stays at ${esc((local.version || 'unknown'))}`, action: 'pin:' + it.name }));
-    }
-    if (pin) actions.push(tile({ icon: 'pin', title: 'Remove pin', sub: `Pinned at ${pinLabel(pin)}`, action: 'unpin:' + it.name }));
-    actions.push(tile({ icon: 'eyeOff', title: 'Ignore this folder', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
-  }
-  // Row link tile
+  // Compact quick actions: pin, ignore, copy pack name and open row.
   const rowUrlM = location.origin + location.pathname + '#' + p + '?q=' + encodeURIComponent(it.name);
-  actions.push(tile({icon:'copy', title:'Open this row', sub:'In a new tab', href: rowUrlM}));
-  if (actions.length) parts.push(`<div class="actions">${actions.join('')}</div>`);
+  const quick = quickControls({
+    name: it.name, pin, pinOn, ignored,
+    pinnedAt: pin ? pinLabel(pin) : '',
+    current: local.version || 'unknown',
+    packId: it.matched && pack ? pack.id : '',
+    rowUrl: rowUrlM, folderWord: 'folder',
+  });
+  if (actions.length || quick) parts.push(actionBar(actions, quick));
 
   const v = VERSION_STATE[ignored ? it.version_state : manualEffective(it)];
   if (pin && !pinOn) {
@@ -1312,7 +1548,7 @@ function manualDetail(it, source = 'manual') {
     parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. Remove the pin to clear this status.`));
   }
   if (ignored) {
-    parts.push(hint('warn', 'grey', 'This folder is on your ignore list. It is hidden from the lists. Use the Show this folder again tile to undo.'));
+    parts.push(hint('warn', 'grey', 'This folder is on your ignore list. It is hidden from the lists. Use the Show this folder again button to undo.'));
   }
   if (!it.matched) {
     parts.push(`<div class="callout grey"><strong>No matching pack in ComfyUI Manager.</strong> ComfyUI Manager cannot update this folder. Update it by hand from its source.</div>`);
@@ -1333,6 +1569,10 @@ function manualDetail(it, source = 'manual') {
   const mgrText = mgr.install_method
     ? `<code>${esc(mgr.install_method)}</code> / version <code>${esc(mgr.version || 'unknown')}</code>`
     : 'not in the latest Manager snapshot';
+  const regWarnHtml = registryWarnDetail(it);
+  if (regWarnHtml) parts.push(regWarnHtml);
+  const overlapHtml = editOverlapDetail(it);
+  if (overlapHtml) parts.push(overlapHtml);
   parts.push(noteBlock(it.name));
   parts.push(...historyHints(it.name, 'manual'));
 
@@ -1399,16 +1639,23 @@ function allItems() {
 
 function renderAllChips() {
   const items = allItems();
-  const counts = { all: 0, git: 0, manager: 0, manual: 0, older: 0, ignored: 0 };
+  const counts = { all: 0, git: 0, manager: 0, manual: 0, older: 0, hasNote: 0, localEdits: 0, loadFailed: 0, ignored: 0 };
+  const failed = loadFailedNames();
   for (const { it, source } of items) {
     if (isIgnored(it.name)) { counts.ignored++; continue; }
     counts.all++;
     counts[source]++;
     if (source !== 'git' && manualEffective(it) === 'older') counts.older++;
+    if (noteFor(it.name)) counts.hasNote++;
+    if (hasLocalEdits(it, source)) counts.localEdits++;
+    if (failed.has(it.name)) counts.loadFailed++;
   }
   const chips = [['all', 'All', counts.all]];
   for (const key of ['git', 'manager', 'manual']) chips.push([key, ALL_SOURCE_LABEL[key], counts[key]]);
   if (counts.older) chips.push(['older', 'Update available', counts.older]);
+  if (counts.hasNote) chips.push(['has-note', 'Has note', counts.hasNote]);
+  if (counts.localEdits) chips.push(['local-edits', 'Local edits', counts.localEdits]);
+  if (counts.loadFailed) chips.push(['load-failed', 'Load failed', counts.loadFailed]);
   if (counts.ignored) chips.push(['ignored', 'Ignored', counts.ignored]);
   if (!chips.some(([key]) => key === state.allFilter)) state.allFilter = 'all';
   const el = $('#all-chips');
@@ -1450,9 +1697,11 @@ function allRow(it, source) {
   const pin = pinFor(it.name);
   if (pin) badges.push(`<span class="mini-badge pin${pinActive(it.name, it, pinKind) ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, pinKind))}">pinned</span>`);
   if (noteFor(it.name)) badges.push(`<span class="mini-badge note" title="${esc(noteFor(it.name))}">note</span>`);
+  const warnBadges = registryWarnBadges(it);
+  if (warnBadges) badges.push(warnBadges);
   return `
     <tr class="row" data-all-source="${source}" data-all-name="${esc(it.name)}" title="Open this folder in its own tab">
-      <td class="col-node"><span class="folder">${esc(it.name)}</span>${badges.join('')}</td>
+      <td class="col-node"><span class="folder">${esc(it.name)}</span>${badges.join('')}${editOverlapLine(it)}</td>
       <td>${sourceBadge}</td>
       <td>${statusBadge}</td>
       <td class="mono">${esc(local)}</td>
@@ -1473,6 +1722,7 @@ function renderAllNodes() {
     return;
   }
   const q = state.allQuery.trim().toLowerCase();
+  const failed = loadFailedNames();
   const rows = allItems().filter(({ it, source }) => {
     const ignored = isIgnored(it.name);
     const filter = state.allFilter;
@@ -1482,6 +1732,12 @@ function renderAllNodes() {
       if (ignored) return false;
       if (filter === 'older') {
         if (source === 'git' || manualEffective(it) !== 'older') return false;
+      } else if (filter === 'has-note') {
+        if (!noteFor(it.name)) return false;
+      } else if (filter === 'local-edits') {
+        if (!hasLocalEdits(it, source)) return false;
+      } else if (filter === 'load-failed') {
+        if (!failed.has(it.name)) return false;
       } else if (filter !== 'all' && source !== filter) return false;
     }
     if (!q) return true;
@@ -1493,6 +1749,8 @@ function renderAllNodes() {
       it.name, ALL_SOURCE_LABEL[source], status,
       pack.id, pack.name, pack.version,
       it.remote, it.local && it.local.project_name,
+      registryWarnList(it).map((w) => w.label).join(' '),
+      noteFor(it.name),
     ].join(' ').toLowerCase().includes(q);
   });
   if (countEl) countEl.textContent = `Showing ${rows.length} of ${state.data.git.items.length + state.data.manual.items.length} nodes.`;
@@ -1524,6 +1782,173 @@ function openAllRow(source, name) {
     renderManual(p);
     setTab(p);
   }
+}
+
+const NODE_SOURCE_LABEL = { git: 'Git', 'manager-registry': 'ComfyUI Manager', manual: 'Manual' };
+
+function nodeSourceBadge(source) {
+  if (source === 'git') return '<span class="badge blue">Git</span>';
+  if (source === 'manager-registry') return '<span class="badge green">ComfyUI Manager</span>';
+  return '<span class="badge grey">Manual</span>';
+}
+
+function nodeOpenAttrs(source, name) {
+  const s = source === 'git' ? 'git' : (source === 'manager-registry' ? 'manager' : 'manual');
+  return `data-open-source="${s}" data-open-name="${esc(name)}"`;
+}
+
+function renderLoadFailures() {
+  const body = $('#load-failures-body');
+  const note = $('#load-failures-note');
+  const countEl = $('#load-failures-count');
+  if (!body) return;
+  const d = state.data;
+  const lf = d && d.load_failures ? d.load_failures : null;
+  if (note) {
+    if (!d) note.innerHTML = '';
+    else if (!lf) note.innerHTML = '<strong>No load-failure data in this saved check.</strong> Click “Refresh checks” to read the newest ComfyUI log.';
+    else if (!lf.log_file) note.innerHTML = '<strong>No ComfyUI log file found.</strong> Put the log folder in <code>COMFYUI_LOG_DIR</code> or in <code>log_dir</code> of <code>config.json</code>, then refresh.';
+    else note.innerHTML = `<strong>Log file:</strong> <code>${esc(lf.log_file)}</code> · changed ${esc(fmtTime(lf.log_mtime))}`;
+  }
+  if (!d) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="3">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    return;
+  }
+  const items = (lf && lf.items) || [];
+  const q = state.loadFailuresQuery.trim().toLowerCase();
+  const rows = items.filter((it) => {
+    if (!q) return true;
+    return [it.name, NODE_SOURCE_LABEL[it.source] || it.source, it.reason].join(' ').toLowerCase().includes(q);
+  });
+  if (countEl) countEl.textContent = `Showing ${rows.length} of ${items.length} failed ${items.length === 1 ? 'node' : 'nodes'}.`;
+  if (!rows.length) {
+    let msg = 'No load failures match the search.';
+    if (!items.length) msg = (lf && lf.log_file) ? 'No load failures found in the newest ComfyUI log.' : 'No load failures to show.';
+    body.innerHTML = `<tr class="empty-row"><td colspan="3">${esc(msg)}</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map((it) => `<tr class="row static-row"><td class="col-node"><button class="link-btn" type="button" ${nodeOpenAttrs(it.source, it.name)}>${esc(it.name)}</button></td><td>${nodeSourceBadge(it.source)}</td><td class="wrap-cell">${esc(it.reason || 'No reason in the log.')}</td></tr>`).join('');
+}
+
+function renderDuplicates() {
+  const body = $('#duplicates-body');
+  const countEl = $('#duplicates-count');
+  if (!body) return;
+  if (!state.data) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="3">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    return;
+  }
+  const dup = state.data.duplicates;
+  if (!dup) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="3">No duplicate data in this saved check. Click “Refresh checks” to run it.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    return;
+  }
+  const groups = dup.groups || [];
+  const q = state.duplicatesQuery.trim().toLowerCase();
+  const whyLines = (g) => (g.match_on || []).map((m) => m.type === 'pack'
+    ? `Same pack id: ${m.value}${m.name && m.name !== m.value ? ' (' + m.name + ')' : ''}`
+    : 'Same repository');
+  const repoOf = (g) => {
+    const m = (g.match_on || []).find((x) => x.type === 'repo');
+    if (m) return m.value;
+    const f = (g.folders || []).find((x) => x.repository);
+    return f ? f.repository : '';
+  };
+  const rows = groups.filter((g) => {
+    if (!q) return true;
+    const text = [
+      ...(g.folders || []).map((f) => [f.name, f.repository, f.version, f.commit].join(' ')),
+      ...whyLines(g), repoOf(g),
+    ].join(' ').toLowerCase();
+    return text.includes(q);
+  });
+  const folderTotal = groups.reduce((n, g) => n + ((g.folders || []).length), 0);
+  if (countEl) countEl.textContent = `Showing ${rows.length} of ${groups.length} duplicate ${groups.length === 1 ? 'group' : 'groups'} (${folderTotal} folders).`;
+  if (!rows.length) {
+    const msg = groups.length ? 'No duplicate groups match the search.' : 'No duplicate installs found.';
+    body.innerHTML = `<tr class="empty-row"><td colspan="3">${esc(msg)}</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map((g) => {
+    const foldersHtml = (g.folders || []).map((f) => {
+      const ver = f.version || f.commit || '';
+      return `<div class="dup-item"><button class="link-btn" type="button" ${nodeOpenAttrs(f.source, f.name)}>${esc(f.name)}</button> ${nodeSourceBadge(f.source)}${ver ? ` <span class="mono muted">${esc(ver)}</span>` : ''}</div>`;
+    }).join('');
+    const whyHtml = whyLines(g).map((line) => `<div>${esc(line)}</div>`).join('');
+    const repo = repoOf(g);
+    const link = safeUrl(repo);
+    const repoHtml = !repo ? '–' : (link ? `<a class="repo-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(shortRepo(repo))} ↗</a>` : esc(shortRepo(repo)));
+    return `<tr class="row static-row"><td class="col-node"><div class="dup-list">${foldersHtml}</div></td><td class="wrap-cell">${whyHtml}</td><td class="col-link wrap-cell">${repoHtml}</td></tr>`;
+  }).join('');
+}
+
+const DISABLED_KIND_LABEL = {
+  'disabled-dir': 'in the .disabled folder',
+  suffix: 'folder name ends with .disabled',
+};
+
+function renderDisabled() {
+  const body = $('#disabled-body');
+  if (!body) return;
+  const countEl = $('#disabled-count');
+  const d = state.data;
+  const sec = d && d.disabled ? d.disabled : null;
+  const items = (sec && sec.items) || [];
+  const counts = {
+    all: items.length,
+    active: items.filter((x) => x.also_active).length,
+    only: items.filter((x) => !x.also_active).length,
+  };
+  const chipsEl = $('#disabled-chips');
+  if (chipsEl) {
+    const chips = [['all', 'All', counts.all], ['also-active', 'Also active', counts.active], ['only', 'Disabled only', counts.only]];
+    if (!chips.some(([key]) => key === state.disabledFilter)) state.disabledFilter = 'all';
+    chipsEl.innerHTML = chips.map(([key, label, count]) => {
+      const active = state.disabledFilter === key;
+      return `<button type="button" class="chip${active ? ' active' : ''}" data-filter="${key}" aria-pressed="${active}" title="${esc(DISABLED_CHIP_HELP[key] || '')}">${esc(label)} <span class="chip-count">${count}</span></button>`;
+    }).join('');
+  }
+  if (!d) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="5">No check data yet. Click “Refresh checks” to run the first check.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    return;
+  }
+  if (!sec) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="5">No disabled-folder data in this saved check. Click “Refresh checks” to run it.</td></tr>';
+    if (countEl) countEl.textContent = '';
+    return;
+  }
+  const q = state.disabledQuery.trim().toLowerCase();
+  const rows = items.filter((it) => {
+    if (state.disabledFilter === 'also-active' && !it.also_active) return false;
+    if (state.disabledFilter === 'only' && it.also_active) return false;
+    if (!q) return true;
+    const pack = it.pack || {};
+    const activeText = (it.active || []).map((a) => `${a.name} ${NODE_SOURCE_LABEL[a.source] || a.source}`).join(' ');
+    return [it.name, it.base_name, it.path, DISABLED_KIND_LABEL[it.kind] || it.kind, it.version || '',
+      pack.id, pack.name, pack.version, activeText].join(' ').toLowerCase().includes(q);
+  });
+  if (countEl) countEl.textContent = `Showing ${rows.length} of ${items.length} disabled folders. ${counts.active} also have an active copy.`;
+  if (!rows.length) {
+    const msg = items.length ? 'No disabled folders match the current filter.' : 'No disabled folders found.';
+    body.innerHTML = `<tr class="empty-row"><td colspan="5">${esc(msg)}</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map((it) => {
+    const active = it.active || [];
+    const activeHtml = active.length
+      ? active.map((a) => `<div class="dup-item"><button class="link-btn" type="button" ${nodeOpenAttrs(a.source, a.name)}>${esc(a.name)}</button> ${nodeSourceBadge(a.source)}</div>`).join('')
+      : '<span class="muted">No active copy found</span>';
+    const stateBadge = it.also_active
+      ? '<span class="badge amber" title="An active folder has the same base name, pack id or repository URL.">Also active</span>'
+      : '<span class="badge grey" title="No active folder has the same base name, pack id or repository URL.">Disabled only</span>';
+    const pack = it.pack || {};
+    const packHtml = pack.id ? `<div class="pack-name">${esc(pack.name || pack.id)}</div><div class="pack-id mono">${esc(pack.id)}</div>` : '<span class="muted">–</span>';
+    return `<tr class="row static-row"><td class="col-node"><div><span class="folder">${esc(it.name)}</span></div><div class="muted">${esc(DISABLED_KIND_LABEL[it.kind] || it.kind)} · <button class="link-btn" type="button" data-action="open-folder:${esc(it.path)}">Open folder</button></div></td><td>${stateBadge}</td><td class="wrap-cell"><div class="dup-list">${activeHtml}</div></td><td>${packHtml}</td><td class="mono">${esc(it.version || '–')}</td></tr>`;
+  }).join('');
 }
 
 function renderChanges() {
@@ -2823,6 +3248,34 @@ function bindEvents() {
     renderManualChips();
     renderManual();
   });
+
+  const lfSearch = $('#load-failures-search');
+  if (lfSearch) lfSearch.addEventListener('input', (e) => { state.loadFailuresQuery = e.target.value; renderLoadFailures(); });
+  const dupSearch = $('#duplicates-search');
+  if (dupSearch) dupSearch.addEventListener('input', (e) => { state.duplicatesQuery = e.target.value; renderDuplicates(); });
+  const disSearch = $('#disabled-search');
+  if (disSearch) disSearch.addEventListener('input', (e) => { state.disabledQuery = e.target.value; renderDisabled(); });
+  const disChips = $('#disabled-chips');
+  if (disChips) disChips.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.disabledFilter = chip.dataset.filter;
+    renderDisabled();
+  });
+  for (const id of ['#load-failures-body', '#duplicates-body', '#disabled-body']) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-action]');
+      if (act && (act.dataset.action || '').startsWith('open-folder:')) {
+        openFolder(act.dataset.action.slice('open-folder:'.length));
+        return;
+      }
+      const btn = e.target.closest('[data-open-source]');
+      if (!btn) return;
+      openAllRow(btn.dataset.openSource, btn.dataset.openName);
+    });
+  }
 
   for (const id of ['#git-body', '#manager-body', '#manual-body']) {
     $(id).addEventListener('click', (e) => {

@@ -18,6 +18,7 @@ Only the Python standard library and git are used.
 
 from __future__ import annotations
 
+import collections
 import concurrent.futures
 import datetime as dt
 import difflib
@@ -36,7 +37,7 @@ import zipfile
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.8.0"
 
 SAFETY_PATTERNS = [
     ("eval or exec", r"(?<![\w.])(eval|exec)\s*\(|\bbuiltins\.(eval|exec)\s*\("),
@@ -138,7 +139,7 @@ def load_config():
     """Read config.json. Return defaults when the file is missing or bad."""
     out = {
         "data_dir": "", "port": DEFAULT_PORT, "comfyui_port": DEFAULT_COMFYUI_PORT,
-        "ignored": [], "pins": {},
+        "log_dir": "", "ignored": [], "pins": {},
         "ai": {
             "enabled": False, "base_url": "", "model": "", "api_key": "",
             "endpoint_type": "", "preset": "",
@@ -150,6 +151,8 @@ def load_config():
         return out
     if isinstance(raw.get("data_dir"), str):
         out["data_dir"] = raw["data_dir"].strip()
+    if isinstance(raw.get("log_dir"), str):
+        out["log_dir"] = raw["log_dir"].strip()
     out["ignored"] = clean_ignored(raw.get("ignored"))
     out["pins"] = clean_pins(raw.get("pins"))
     for key in ("port", "comfyui_port"):
@@ -383,6 +386,7 @@ def custom_node_dirs():
     return sorted(
         e.name for e in os.scandir(CUSTOM)
         if e.is_dir() and not e.name.startswith(".") and e.name != "__pycache__"
+        and not e.name.lower().endswith(".disabled")
     )
 
 
@@ -517,10 +521,55 @@ def parse_status_header(header):
     return info
 
 
+EDIT_OVERLAP_MAX = 50
+OVERLAP_WORKERS = 6
+
+
+def _overlap_payload(paths):
+    """Return the row data for edited files that an update also changes."""
+    ordered = sorted(set(paths), key=str.lower)
+    return {"files": ordered[:EDIT_OVERLAP_MAX], "total": len(ordered)}
+
+
+def _git_name_status_paths(out):
+    """File paths in `git diff --name-status` output (old and new on rename)."""
+    paths = set()
+    for line in str(out or "").splitlines():
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) >= 2 and parts[0]:
+            paths.add(parts[-1])
+            if len(parts) >= 3:
+                paths.add(parts[1])
+    return paths
+
+
+def git_edit_overlap(node_path, local_head, target):
+    """Return edited local paths that the remote update also changes."""
+    rc, out, _ = run_cmd([
+        "git", "-C", node_path, "-c", "core.quotePath=false",
+        "diff", "--name-status", "HEAD",
+    ])
+    edited = _git_name_status_paths(out) if rc == 0 else set()
+    rc, out, _ = run_cmd(["git", "-C", node_path, "ls-files", "--others", "--exclude-standard"])
+    if rc == 0:
+        for p in (x.strip() for x in out.splitlines()):
+            if p and not _skip_compare_path(p.replace("\\", "/")):
+                edited.add(p)
+    if not edited or not local_head or not target:
+        return _overlap_payload([])
+    rc, out, _ = run_cmd([
+        "git", "-C", node_path, "-c", "core.quotePath=false",
+        "diff", "--name-status", local_head, target,
+    ])
+    changed = _git_name_status_paths(out) if rc == 0 else set()
+    return _overlap_payload(edited & changed)
+
+
 def git_error_item(name, message):
     return {
         "name": name, "path": os.path.join(CUSTOM, name), "checked_at": now_iso(),
         "status": "error", "error": message[:260], "note": "", "dirty": False,
+        "edit_overlap": _overlap_payload([]), "registry_status": None,
         "branch": "", "detached": False, "remote": "", "local_head": "",
         "local_commit": "", "remote_head": "", "remote_commit": "",
         "remote_commit_date": "", "default_branch": "", "commit_date": "", "tracking_ahead": 0,
@@ -646,6 +695,7 @@ def check_git_node(name):
             item["ahead_count"] = int(out2.strip())
     else:
         item["status"] = "update-available"
+        item["edit_overlap"] = git_edit_overlap(path, item["local_head"], target)
     return item
 
 
@@ -961,6 +1011,66 @@ def _registry_get(url, max_bytes, timeout=NETWORK_TIMEOUT):
     return data
 
 
+REGISTRY_STATUS_WORKERS = 6
+REGISTRY_STATUS_TTL = 24 * 3600
+REGISTRY_STATUS_FAIL_TTL = 3600
+
+
+def _registry_status_cache_file():
+    return os.path.join(os.path.dirname(LATEST), "registry_status_cache.json")
+
+
+def _status_version_key(version):
+    return re.sub(r"^[vV](?=\d)", "", str(version or "").strip())
+
+
+def _status_cache_key(pack_id, version):
+    return f"{str(pack_id or '').strip().lower()}@{_status_version_key(version).lower()}"
+
+
+def load_registry_status_cache():
+    try:
+        with open(_registry_status_cache_file(), encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:  # noqa: BLE001
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+
+
+def save_registry_status_cache(cache):
+    path = _registry_status_cache_file()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=1, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def fetch_registry_version_status(pack_id, version):
+    """Return {status, deprecated} for one pack version, or None."""
+    ver = _status_version_key(version)
+    if not pack_id or not ver:
+        return None
+    url = (f"{REGISTRY_API}/nodes/{quote(str(pack_id), safe='')}"
+           f"/versions/{quote(ver, safe='')}")
+    try:
+        meta = json.loads(_registry_get(url, 1024 * 1024).decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(meta, dict):
+        return None
+    status = str(meta.get("status") or "")
+    deprecated = bool(meta.get("deprecated"))
+    if not status and not deprecated:
+        return None
+    return {"status": status, "deprecated": deprecated}
+
+
 def fetch_registry_package(pack_id, version):
     """Return (zip_bytes, error) for one exact Comfy Registry pack version."""
     meta_url = (f"{REGISTRY_API}/nodes/{quote(str(pack_id), safe='')}"
@@ -1089,18 +1199,8 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-def registry_edited_files(name, pack_id, version):
-    """Compare a non-git folder with the exact Comfy Registry pack version."""
-    node_path, err = _node_folder(name)
-    if err:
-        return {"error": err}
-    blob, err = fetch_registry_package(pack_id, version)
-    if err:
-        return {"error": err}
-    try:
-        pkg_hash, pkg_texts = _zip_members(blob)
-    except RegistryPackageError as exc:
-        return {"error": f"Cannot read the pack archive: {exc}"}
+def _local_file_hashes(node_path):
+    """Return rel path -> sha256 for the non-skipped files in a node folder."""
     local = {}
     for dirpath, dirnames, filenames in os.walk(node_path):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
@@ -1113,6 +1213,22 @@ def registry_edited_files(name, pack_id, version):
                 local[rel] = _sha256_file(full)
             except OSError:
                 continue
+    return local
+
+
+def registry_edited_files(name, pack_id, version):
+    """Compare a non-git folder with the exact Comfy Registry pack version."""
+    node_path, err = _node_folder(name)
+    if err:
+        return {"error": err}
+    blob, err = fetch_registry_package(pack_id, version)
+    if err:
+        return {"error": err}
+    try:
+        pkg_hash, pkg_texts = _zip_members(blob)
+    except RegistryPackageError as exc:
+        return {"error": f"Cannot read the pack archive: {exc}"}
+    local = _local_file_hashes(node_path)
     modified = sorted(p for p in set(pkg_hash) & set(local) if pkg_hash[p] != local[p])
     deleted = sorted(set(pkg_hash) - set(local))
     # The pack's own .comfyignore lists dev and tool files that are not part
@@ -1172,6 +1288,62 @@ def registry_edited_files(name, pack_id, version):
         "empty_text": ("No edited files found. All files match the Comfy Registry pack "
                        f"{pack_id} version {version}."),
     }
+
+
+def _changed_after_install(node_path):
+    """True when a file or folder is newer than the .tracking install time."""
+    try:
+        limit = os.path.getmtime(os.path.join(node_path, ".tracking")) + 2
+        if os.path.getmtime(node_path) > limit:
+            return True
+    except OSError:
+        return True
+    for dirpath, dirnames, filenames in os.walk(node_path):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames + dirnames:
+            if dirpath == node_path and name == ".tracking":
+                continue
+            try:
+                if os.path.getmtime(os.path.join(dirpath, name)) > limit:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def registry_edit_overlap(name, pack_id, installed_version, latest_version):
+    """Return edited file paths that the next pack version also changes."""
+    node_path, err = _node_folder(name)
+    if err or not pack_id or not installed_version or not latest_version:
+        return []
+    if installed_version == latest_version or not _changed_after_install(node_path):
+        return []
+    blob, err = fetch_registry_package(pack_id, installed_version)
+    if err:
+        return []
+    try:
+        old_hash, old_texts = _zip_members(blob)
+    except RegistryPackageError:
+        return []
+    local = _local_file_hashes(node_path)
+    edited = {p for p in set(old_hash) & set(local) if old_hash[p] != local[p]}
+    edited |= set(old_hash) - set(local)
+    ignore = _comfyignore_rules(old_texts.get(".comfyignore"))
+    for p in set(local) - set(old_hash):
+        if not (ignore and _comfyignore_ignored(p, ignore)):
+            edited.add(p)
+    if not edited:
+        return []
+    blob, err = fetch_registry_package(pack_id, latest_version)
+    if err:
+        return []
+    try:
+        new_hash, _ = _zip_members(blob)
+    except RegistryPackageError:
+        return []
+    changed = set(old_hash) ^ set(new_hash)
+    changed |= {p for p in set(old_hash) & set(new_hash) if old_hash[p] != new_hash[p]}
+    return sorted(edited & changed, key=str.lower)
 
 
 # --------------------------------------------------------------------------
@@ -1243,7 +1415,96 @@ def pack_summary(pack):
         "downloads": pack.get("downloads") or 0,
         "created_at": str(lv.get("createdAt") or ""),
         "status": str(pack.get("status") or ""),
+        "latest_status": str(lv.get("status") or ""),
+        "latest_deprecated": bool(lv.get("deprecated")),
     }
+
+
+def apply_registry_status(git_items, manual_items, progress=None):
+    """Add registry_status to git and manual items. Read-only; caches API results."""
+    def report(done, total):
+        if progress is None:
+            return
+        try:
+            progress("status", done, total)
+        except Exception:  # noqa: BLE001
+            pass
+
+    targets = []
+    for it in git_items or []:
+        it["registry_status"] = None
+        pack = (it.get("registry") or {}).get("pack") or {}
+        if pack.get("id"):
+            targets.append((it, pack, str(it.get("local_tag") or "")))
+    for it in manual_items or []:
+        it["registry_status"] = None
+        pack = it.get("pack") if it.get("matched") else None
+        if isinstance(pack, dict) and pack.get("id"):
+            targets.append((it, pack, str((it.get("local") or {}).get("version") or "")))
+
+    cache = load_registry_status_cache()
+    now = time.time()
+    need = {}
+    plan = []
+    for it, pack, installed in targets:
+        pid = str(pack.get("id") or "")
+        latest = str(pack.get("version") or "")
+        latest_status = str(pack.get("latest_status") or "")
+        latest_dep = bool(pack.get("latest_deprecated"))
+        key = None
+        direct = None
+        if installed:
+            if _status_version_key(installed).lower() == _status_version_key(latest).lower():
+                direct = (latest_status, latest_dep)
+            else:
+                key = _status_cache_key(pid, installed)
+                rec = cache.get(key)
+                ttl = REGISTRY_STATUS_FAIL_TTL if (rec or {}).get("failed") else REGISTRY_STATUS_TTL
+                if rec and now - float(rec.get("at") or 0) <= ttl:
+                    direct = (str(rec.get("status") or ""), bool(rec.get("deprecated")))
+                elif key not in need:
+                    need[key] = (pid, installed)
+        plan.append((it, pack, installed, latest, latest_status, latest_dep, key, direct))
+
+    report(0, len(need))
+    if need:
+        fetched = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=REGISTRY_STATUS_WORKERS) as ex:
+            futures = {ex.submit(fetch_registry_version_status, *pair): key for key, pair in need.items()}
+            for fut in concurrent.futures.as_completed(futures):
+                key = futures[fut]
+                try:
+                    res = fut.result()
+                except Exception:  # noqa: BLE001
+                    res = None
+                if res:
+                    cache[key] = {"status": res["status"], "deprecated": bool(res["deprecated"]), "at": now}
+                else:
+                    cache[key] = {"status": "", "deprecated": False, "failed": True, "at": now}
+                fetched += 1
+                report(fetched, len(need))
+        cutoff = now - REGISTRY_STATUS_TTL * 30
+        cache = {k: v for k, v in cache.items() if float(v.get("at") or 0) >= cutoff}
+        save_registry_status_cache(cache)
+
+    for it, pack, installed, latest, latest_status, latest_dep, key, direct in plan:
+        inst_status, inst_dep = "", False
+        if installed and direct is not None:
+            inst_status, inst_dep = direct[0], direct[1]
+        elif installed and key:
+            rec = cache.get(key)
+            if rec:
+                inst_status = str(rec.get("status") or "")
+                inst_dep = bool(rec.get("deprecated"))
+        it["registry_status"] = {
+            "pack_status": str((pack or {}).get("status") or ""),
+            "latest_version": latest,
+            "latest_status": latest_status,
+            "latest_deprecated": latest_dep,
+            "installed_version": installed,
+            "installed_status": inst_status,
+            "installed_deprecated": inst_dep,
+        }
 
 
 # --------------------------------------------------------------------------
@@ -1417,13 +1678,346 @@ def check_manual_node(name, manager_nodes, registry):
             "install_method": mgr.get("install_method", ""),
             "version": mgr.get("version", ""),
         } if mgr else {},
+        "edit_overlap": _overlap_payload([]),
+        "registry_status": None,
     }
     return item
 
 
 # --------------------------------------------------------------------------
+# load failures from the newest ComfyUI log (read-only)
+# --------------------------------------------------------------------------
+
+LOAD_FAILURE_LINE_RE = re.compile(r"Cannot import (.+?) module for custom nodes:\s*(.*)$")
+IMPORT_FAILED_RE = re.compile(r"\(IMPORT FAILED\):\s*(.+?)\s*$")
+LOG_READ_LIMIT = 4 * 1024 * 1024
+LOG_REASON_MAX = 300
+
+
+def _log_folder_name(raw):
+    """Folder name after a custom_nodes part of a log path, or ''."""
+    p = str(raw or "").strip().strip('"\'')
+    parts = [x for x in re.split(r"[\\/]+", p) if x]
+    for i, part in enumerate(parts[:-1]):
+        if part.lower() == "custom_nodes":
+            return parts[i + 1]
+    return ""
+
+
+def parse_load_failure_text(text):
+    """Return folder -> reason for load failures in ComfyUI log text."""
+    found = {}
+    for line in str(text or "").splitlines():
+        m = IMPORT_FAILED_RE.search(line)
+        if m:
+            folder = _log_folder_name(m.group(1))
+            if folder:
+                found.setdefault(folder, "")
+            continue
+        m = LOAD_FAILURE_LINE_RE.search(line)
+        if m:
+            folder = _log_folder_name(m.group(1))
+            reason = m.group(2).strip()[:LOG_REASON_MAX]
+            if folder and (reason or folder not in found):
+                found[folder] = reason
+    return found
+
+
+def comfy_log_candidates():
+    """Folders that may hold a ComfyUI log file. Order is not important."""
+    cfg = load_config()
+    home = os.path.expanduser("~")
+    out = [
+        os.environ.get("COMFYUI_LOG_DIR", ""),
+        str(cfg.get("log_dir") or ""),
+        os.path.join(DATA, "logs"),
+    ]
+    roots = [home, os.path.join(home, "Documents"), os.path.join(home, "Desktop")]
+    for root in roots:
+        try:
+            entries = [e for e in os.scandir(root) if e.is_dir() and "comfyui" in e.name.lower()]
+        except OSError:
+            continue
+        for entry in entries:
+            out.append(os.path.join(entry.path, "logs"))
+            out.append(os.path.join(entry.path, "ComfyUI", "logs"))
+    seen = set()
+    result = []
+    for p in out:
+        p = os.path.expanduser(str(p or "").strip().strip('"'))
+        if not p:
+            continue
+        norm = os.path.normcase(os.path.normpath(p))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        result.append(p)
+    return result
+
+
+def find_comfy_log():
+    """Newest comfyui.log file from the candidate folders, or ('', 0.0)."""
+    best, best_mtime = "", 0.0
+    for dir_path in comfy_log_candidates():
+        try:
+            with os.scandir(dir_path) as entries:
+                for entry in entries:
+                    if not entry.is_file() or not entry.name.lower().startswith("comfyui.log"):
+                        continue
+                    try:
+                        mtime = entry.stat().st_mtime
+                    except OSError:
+                        continue
+                    if not best or mtime > best_mtime:
+                        best, best_mtime = entry.path, mtime
+        except OSError:
+            continue
+    return best, best_mtime
+
+
+def load_failures(sources):
+    """Read active-node load failures from the newest ComfyUI log."""
+    log_path, mtime = find_comfy_log()
+    out = {
+        "log_file": log_path,
+        "log_dir": os.path.dirname(log_path) if log_path else "",
+        "log_mtime": (
+            dt.datetime.fromtimestamp(mtime).astimezone().isoformat(timespec="seconds")
+            if log_path and mtime else ""
+        ),
+        "items": [],
+    }
+    if not log_path:
+        return out
+    try:
+        with open(log_path, "rb") as f:
+            text = f.read(LOG_READ_LIMIT).decode("utf-8", errors="replace")
+    except OSError:
+        out.update(log_file="", log_dir="", log_mtime="")
+        return out
+    items = []
+    for name, reason in parse_load_failure_text(text).items():
+        source = (sources or {}).get(name)
+        if source:
+            items.append({"name": name, "source": source, "reason": reason})
+    items.sort(key=lambda x: x["name"].lower())
+    out["items"] = items
+    return out
+
+
+# --------------------------------------------------------------------------
+# duplicate installs: same repository URL or same pack id (read-only)
+# --------------------------------------------------------------------------
+
+def _duplicate_entries(git_items, manual_items):
+    entries = []
+    for it in git_items or []:
+        pack = (it.get("registry") or {}).get("pack") or {}
+        repos = [it.get("remote"), pack.get("repository")]
+        entries.append({
+            "name": it.get("name") or "",
+            "source": "git",
+            "pack_id": str(pack.get("id") or ""),
+            "pack_name": str(pack.get("name") or ""),
+            "repo_keys": sorted({norm_repo(r) for r in repos if norm_repo(r)}),
+            "version": it.get("local_tag") or "",
+            "commit": it.get("local_commit") or "",
+        })
+    for it in manual_items or []:
+        pack = it.get("pack") or {}
+        local = it.get("local") or {}
+        repos = [pack.get("repository"), local.get("repository")]
+        entries.append({
+            "name": it.get("name") or "",
+            "source": it.get("source") or "manual",
+            "pack_id": str(pack.get("id") or ""),
+            "pack_name": str(pack.get("name") or ""),
+            "repo_keys": sorted({norm_repo(r) for r in repos if norm_repo(r)}),
+            "version": str(local.get("version") or ""),
+            "commit": "",
+        })
+    return entries
+
+
+def find_duplicates(git_items, manual_items):
+    """Find active folders that share a repository URL or a pack id."""
+    entries = _duplicate_entries(git_items, manual_items)
+    parent = list(range(len(entries)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    key_owner = {}
+
+    def link(key, idx):
+        if key in key_owner:
+            union(idx, key_owner[key])
+        else:
+            key_owner[key] = idx
+
+    for idx, entry in enumerate(entries):
+        if entry["pack_id"]:
+            link(("pack", entry["pack_id"]), idx)
+        for rk in entry["repo_keys"]:
+            link(("repo", rk), idx)
+
+    grouped = {}
+    for idx in range(len(entries)):
+        grouped.setdefault(find(idx), []).append(idx)
+    groups = []
+    for idxs in grouped.values():
+        if len(idxs) < 2:
+            continue
+        idxs.sort(key=lambda i: entries[i]["name"].lower())
+        pack_counts = collections.Counter(entries[i]["pack_id"] for i in idxs if entries[i]["pack_id"])
+        repo_counts = collections.Counter(rk for i in idxs for rk in entries[i]["repo_keys"])
+        pack_names = {entries[i]["pack_id"]: entries[i]["pack_name"] for i in idxs if entries[i]["pack_id"]}
+        match_on = []
+        for pid in sorted((p for p, c in pack_counts.items() if c > 1), key=str.lower):
+            match_on.append({
+                "type": "pack", "value": pid,
+                "name": pack_names.get(pid, ""),
+            })
+        for rk in sorted(rk for rk, c in repo_counts.items() if c > 1):
+            match_on.append({"type": "repo", "value": rk})
+        folders = []
+        for i in idxs:
+            e = entries[i]
+            folders.append({
+                "name": e["name"], "source": e["source"],
+                "repository": e["repo_keys"][0] if e["repo_keys"] else "",
+                "version": e["version"], "commit": e["commit"],
+            })
+        groups.append({"folders": folders, "match_on": match_on})
+    groups.sort(key=lambda g: (-len(g["folders"]), g["folders"][0]["name"].lower()))
+    return {"groups": groups}
+
+
+# --------------------------------------------------------------------------
 # full check
 # --------------------------------------------------------------------------
+
+def _disabled_folder_entries():
+    """Return (folder name, kind, path) for disabled node folders."""
+    out = []
+    disabled = os.path.join(CUSTOM, ".disabled")
+    try:
+        names = sorted(os.listdir(disabled), key=str.lower)
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith(".") or name == "__pycache__":
+            continue
+        path = os.path.join(disabled, name)
+        if os.path.isdir(path):
+            out.append((name, "disabled-dir", path))
+    try:
+        names = sorted(os.listdir(CUSTOM), key=str.lower)
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith(".") or not name.lower().endswith(".disabled"):
+            continue
+        path = os.path.join(CUSTOM, name)
+        if os.path.isdir(path):
+            out.append((name, "suffix", path))
+    return out
+
+
+def _disabled_base_name(name):
+    base = str(name or "").strip()
+    if base.lower().endswith(".disabled"):
+        base = base[:-len(".disabled")]
+    base = re.sub(r"@.*$", "", base).strip()
+    return base or str(name or "").strip()
+
+
+def _folder_git_remote(path):
+    if not os.path.exists(os.path.join(path, ".git")):
+        return ""
+    rc, out, _ = run_cmd(["git", "-C", path, "config", "--get", "remote.origin.url"])
+    return out.strip() if rc == 0 else ""
+
+
+def check_disabled_folders(git_items, manual_items, registry):
+    """List disabled folders and mark active copies (read-only)."""
+    active = []
+    for it in git_items or []:
+        pack = (it.get("registry") or {}).get("pack") or {}
+        active.append({
+            "name": str(it.get("name") or ""),
+            "source": "git",
+            "pack_id": str(pack.get("id") or "").lower(),
+            "repos": {norm_repo(it.get("remote")), norm_repo(pack.get("repository"))} - {""},
+        })
+    for it in manual_items or []:
+        pack = it.get("pack") if it.get("matched") else {}
+        pack = pack if isinstance(pack, dict) else {}
+        local = it.get("local") if isinstance(it.get("local"), dict) else {}
+        active.append({
+            "name": str(it.get("name") or ""),
+            "source": str(it.get("source") or "manual"),
+            "pack_id": str(pack.get("id") or "").lower(),
+            "repos": {norm_repo(pack.get("repository")), norm_repo(local.get("repository"))} - {""},
+        })
+    by_name, by_pack, by_repo = {}, {}, {}
+    for a in active:
+        key = _disabled_base_name(a["name"]).lower()
+        if key:
+            by_name.setdefault(key, []).append(a)
+        if a["pack_id"]:
+            by_pack.setdefault(a["pack_id"], []).append(a)
+        for rk in a["repos"]:
+            by_repo.setdefault(rk, []).append(a)
+    items = []
+    for folder, kind, path in _disabled_folder_entries():
+        base = _disabled_base_name(folder)
+        meta = read_pyproject(path)
+        remote = _folder_git_remote(path)
+        extra = [remote] if remote else []
+        best = match_registry(base, registry, meta, extra) if registry and registry.get("pack_count") else None
+        pack = pack_summary(best["pack"]) if best else None
+        pack_id = str((pack or {}).get("id") or "").lower()
+        repos = {norm_repo(u) for u in list((meta.get("urls") or {}).values()) + extra if norm_repo(u)}
+        if pack:
+            repos.add(norm_repo(pack.get("repository")))
+        repos.discard("")
+        found = {}
+        for a in by_name.get(base.lower(), []):
+            found[(a["name"], a["source"])] = a
+        if pack_id:
+            for a in by_pack.get(pack_id, []):
+                found[(a["name"], a["source"])] = a
+        for rk in repos:
+            for a in by_repo.get(rk, []):
+                found[(a["name"], a["source"])] = a
+        matches = sorted(found.values(), key=lambda a: (a["name"].lower(), a["source"]))
+        version = str(meta.get("version") or "")
+        if not version and os.path.exists(os.path.join(path, ".git")):
+            rc, out, _ = run_cmd(["git", "-C", path, "tag", "--merged", "HEAD"])
+            version = best_semver_tag(out.splitlines() if rc == 0 else [])
+        items.append({
+            "name": folder,
+            "base_name": base,
+            "kind": kind,
+            "path": path,
+            "version": version,
+            "pack": pack,
+            "active": [{"name": a["name"], "source": a["source"]} for a in matches],
+            "also_active": bool(matches),
+        })
+    items.sort(key=lambda x: x["name"].lower())
+    also = sum(1 for x in items if x["also_active"])
+    return {"counts": {"total": len(items), "also_active": also, "only": len(items) - also}, "items": items}
+
 
 def check_all(progress=None):
     t0 = time.time()
@@ -1478,6 +2072,42 @@ def check_all(progress=None):
     manual_items = [check_manual_node(name, manager_nodes, registry) for name in manual_names]
     manual_items.sort(key=lambda r: r["name"].lower())
 
+    # Comfy Registry pack and version status (read-only, results cached on disk).
+    apply_registry_status(git_items, manual_items, report)
+
+    # ComfyUI Manager folders: compare local edits with the next pack version.
+    overlap_items = [
+        it for it in manual_items
+        if it.get("source") == "manager-registry" and it.get("matched")
+        and it.get("version_state") == "older" and it.get("pack")
+        and (it.get("local") or {}).get("version")
+        and it["pack"].get("version")
+    ]
+    report("overlap", 0, len(overlap_items))
+    if overlap_items:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=OVERLAP_WORKERS) as ex:
+            futures = {
+                ex.submit(
+                    registry_edit_overlap, it["name"], it["pack"]["id"],
+                    it["local"]["version"], it["pack"]["version"],
+                ): it for it in overlap_items
+            }
+            done = 0
+            for fut in concurrent.futures.as_completed(futures):
+                it = futures[fut]
+                try:
+                    files = fut.result()
+                except Exception:  # noqa: BLE001
+                    files = []
+                it["edit_overlap"] = _overlap_payload(files)
+                done += 1
+                report("overlap", done, len(overlap_items))
+
+    node_sources = {name: src for src, names_ in sources.items() for name in names_}
+    load_info = load_failures(node_sources)
+    duplicates = find_duplicates(git_items, manual_items)
+    disabled = check_disabled_folders(git_items, manual_items, registry)
+
     manual_counts = {
         "total": len(manual_items),
         "matched": sum(1 for x in manual_items if x["matched"]),
@@ -1503,6 +2133,7 @@ def check_all(progress=None):
             "git": len(sources["git"]),
             "manager_registry": len(sources["manager-registry"]),
             "manual": len(sources["manual"]),
+            "disabled": len(disabled["items"]),
         },
         "git": {
             "checked_at": generated,
@@ -1522,6 +2153,9 @@ def check_all(progress=None):
             },
             "items": manual_items,
         },
+        "load_failures": load_info,
+        "duplicates": duplicates,
+        "disabled": disabled,
     }
     # Compute changes against the previous check (if any).
     prev_result = None

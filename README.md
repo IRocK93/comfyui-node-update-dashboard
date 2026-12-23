@@ -4,9 +4,9 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![No dependencies](https://img.shields.io/badge/dependencies-none-45c463.svg)](#requirements)
 
-A local, read-only dashboard for ComfyUI custom nodes. It shows what needs
-an update, what ComfyUI Manager can update, and what has local changes to
-protect before you pull.
+A local dashboard for ComfyUI custom nodes. Its checks are read-only. It
+shows what needs an update, what ComfyUI Manager can update, and what has
+local changes to protect before you pull.
 
 [GitHub](https://github.com/IRocK93) · [Buy me a coffee](https://ko-fi.com/IRocK)
 
@@ -18,9 +18,11 @@ protect before you pull.
   and compares your commit with the remote branch head.
 - **Find manual installs that Manager can update.** It matches git and manual
   folders against the ComfyUI Manager pack list with clear evidence.
-- **Change nothing.** All checks are read-only. It never fetches, pulls,
-  installs, removes or edits a node folder, and it never changes Manager
-  state.
+- **Checks are read-only.** The checker never edits a node folder and never
+  changes Manager state. The only action that can change a node folder is the
+  **Update** hold action in an open git row, after you confirm. AI review runs
+  a shallow `git fetch` to read the incoming diff, but it does not change the
+  branch or the working tree.
 - **Get a second opinion.** An optional AI review reads the git facts and the
   incoming diff, then gives a summary, a risk level and a clear
   recommendation. The server checks the AI text against the facts.
@@ -33,11 +35,15 @@ protect before you pull.
 
 What you get:
 
-- A summary of git updates, up-to-date nodes, manual matches and manual
-  folders with no match.
-- Search, filter chips, sorting and expandable rows with actions and copy
-  buttons.
-- A **Changes** tab that shows what changed since the last check.
+- **9 tabs:** All nodes, Git nodes, ComfyUI Manager, Manual, Disabled, Load
+  failures, Duplicates, Changes and History.
+- Summary rings, a **Needs attention** strip, search, filter chips, sorting
+  and open rows with action tiles and a 2×2 quick actions grid.
+- Comfy Registry status badges, local-edit overlap warnings, read-only
+  disabled-folder scan, load-failure report and duplicate finder.
+- Local notes, ignore list, pins and edited-file lists.
+- Optional AI review, chat, basic safety scan and `pip-audit` / `bandit`
+  tools.
 - Help and notes built into the page that explain every status and limit.
 
 ## Requirements
@@ -86,8 +92,10 @@ Run a check without the server (writes `data/latest.json` and prints a summary):
 python checker.py
 ```
 
-A full check takes about 25 to 30 seconds. Most of that time is one
-`git ls-remote` call per git node, run 12 at a time.
+A full check takes about 30 to 60 seconds. Most of that time is one
+`git ls-remote` call per git node, run 12 at a time, plus Comfy Registry
+checks for local edits and pack status. Pack status answers are cached for
+24 hours in `data/registry_status_cache.json`.
 
 ## Configuration
 
@@ -99,6 +107,7 @@ Check or edit the values, then click **Save**. The values are saved to
 | Setting | Default | How to change |
 | --- | --- | --- |
 | ComfyUI data folder | `Documents/ComfyUI` under your home folder | Dashboard **Settings**, or `data_dir` in `config.json`. The environment variable `COMFYUI_DATA_DIR`, when set, overrides both |
+| ComfyUI log folder | found near the ComfyUI data folder (see below) | `COMFYUI_LOG_DIR`, or `log_dir` in `config.json` |
 | ComfyUI port | `8188` | Dashboard **Settings**, or `comfyui_port` in `config.json`. Checked by **Auto-detect** and **Validate port** |
 | Dashboard (server) port | `8765` | Dashboard **Settings**, or `port` in `config.json`. A new port works after a server restart. `--port` still overrides it for one run |
 | Checker output file | `<project>/data/latest.json` | `LATEST` in `checker.py` |
@@ -122,27 +131,40 @@ python server.py --port 8766
 
 ```
 node-updates/
-├─ README.md            This guide: setup, rules, API, data schema
+├─ README.md            This guide: setup, architecture, rules, API, data schema
 ├─ .gitignore           Runtime output and Python cache
 ├─ LICENSE              MIT license
-├─ checker.py           Scan, git checks, ComfyUI Manager matching, writes data/latest.json
-├─ server.py            Local HTTP server, background refresh runner, settings API
-├─ config.json          Saved settings, ignore list and pins (created by the app; optional)
+├─ checker.py           Scan, git checks, ComfyUI Manager matching, Registry status,
+│                       edit overlap, load failures, duplicates, disabled scan,
+│                       history and safety scan; writes data/latest.json
+├─ server.py            Local HTTP server, background refresh runner, settings API,
+│                       AI proxy and safety job runner
+├─ config.json          Saved settings, ignore list, pins and AI config (created by the app; optional)
 ├─ start-dashboard.bat  Windows launcher: starts the server and opens the page
+├─ docs/screenshot.png  Dashboard screenshot for this README
 ├─ static/
-│  ├─ index.html        Dashboard page
-│  ├─ style.css         Dashboard styles (dark theme, responsive)
-│  └─ app.js            Filters, search, sort, expand rows, copy, export, polling
+│  ├─ index.html        Dashboard page, Help window and Settings window
+│  ├─ style.css         Dashboard styles (dark theme, rings, tables, detail rows)
+│  └─ app.js            Data loading, filters, search, sort, rings, detail rows,
+│                       quick actions, notes, AI chat, safety jobs, export, polling
 ├─ tests/
 │  ├─ test_review_rules.py  Stdlib tests for review and safety rules
 │  ├─ test_local_history.py Stdlib tests for notes, ignore/pin lists, history and local API
 │  ├─ test_edited_files.py  Stdlib tests for the edited-file list and registry archive limits
 │  ├─ test_git_tags.py      Stdlib tests for version tag comparison
+│  ├─ test_load_duplicates.py Stdlib tests for log load failures and duplicate installs
+│  ├─ test_edit_overlap.py  Stdlib tests for local-edit overlap warnings
+│  ├─ test_pack_status.py   Stdlib tests for Comfy Registry pack and version status
+│  ├─ test_disabled_folders.py Stdlib tests for the disabled-folder scan
 │  ├─ test_local_ui.py      Runs the Node UI logic tests from unittest
-│  └─ test_local_ui.mjs     Node tests for ignore/pin saving and manual pin status
+│  └─ test_local_ui.mjs     Node tests for local UI logic: ignore/pin saving, pin states,
+│                           changes labels, load failures, duplicates, edit overlap,
+│                           Registry badges, chips, disabled tab and quick actions
 └─ data/
    ├─ latest.json       Latest check result (generated; safe to delete)
+   ├─ latest.prev.json  Previous check result for the Changes tab (generated; safe to delete)
    ├─ history.json      Short check history, last 60 checks (generated; safe to delete)
+   ├─ registry_status_cache.json  Cached Comfy Registry status answers (generated; safe to delete)
    └─ notes/
       └─ notes.json    Local notes for folders (generated; safe to delete)
 ```
@@ -150,6 +172,91 @@ node-updates/
 The project has no build step. Edit a file, then restart the server if you
 changed Python code. Static files are re-read on each request, so a browser
 reload picks up HTML/CSS/JS edits.
+
+## Architecture
+
+The app has three parts and no build step.
+
+| Part | Files | Job |
+| --- | --- | --- |
+| Checker | `checker.py` | Scans active and disabled folders. Runs read-only git commands. Matches packs from the ComfyUI Manager cache. Reads Registry status, load failures and local edits. Builds one result object and saves it. Also holds the safety scan and history code. |
+| Local server | `server.py` | Serves `static/` and the JSON API on `127.0.0.1`. Runs one background refresh at a time. Runs AI and safety jobs. Keeps the API key on the server side. |
+| Browser UI | `static/index.html`, `static/style.css`, `static/app.js` | Plain HTML, CSS and JavaScript. No framework and no external resources. Reads the API and draws the rings, tabs, tables, open rows and dialogs. |
+
+### Data flow
+
+```text
+custom_nodes/ -----------+
+ComfyUI Manager cache ---+--> checker.py --> data/latest.json --> server.py /api/data --> app.js
+Newest ComfyUI log ------+          |
+                                   +--> data/latest.prev.json (Changes tab)
+                                   +--> data/history.json (History tab)
+                                   +--> data/registry_status_cache.json (status cache)
+
+config.json ------------------------> server.py /api/local --> app.js (settings, ignored, pins)
+data/notes/notes.json --------------> server.py /api/local --> app.js (notes)
+```
+
+### Refresh flow
+
+1. The user clicks **Refresh checks**, or page load starts a check when no
+   `data/latest.json` exists. The page sends `POST /api/refresh`.
+2. `server.py` starts one daemon thread (`run_refresh`) when no check is
+   running. A second request returns the running state and starts nothing.
+3. `run_refresh` loads the saved `data_dir`, calls `checker.set_data_dir`,
+   then calls `checker.check_all(progress)`.
+4. `check_all` runs these steps in order:
+   1. `scan`: list active folders and classify them as git, ComfyUI Manager
+      or manual.
+   2. `git`: check git folders, 12 workers at a time.
+   3. `manual`: match git and non-git folders against the ComfyUI Manager
+      pack list.
+   4. `status`: add Comfy Registry status, 6 workers at a time. Uses the
+      24-hour cache.
+   5. `overlap`: compare local edits with the next pack version for matched
+      ComfyUI Manager folders with a newer version, 6 workers at a time.
+   6. Read the newest ComfyUI log for load failures.
+   7. Find duplicate installs.
+   8. Scan disabled folders.
+   9. Compare with the old `data/latest.json` to build `changes`.
+5. `checker.save_result` moves the old `latest.json` to `latest.prev.json`,
+   writes a temp file, then renames it to `latest.json`. It also adds a record
+   to `data/history.json` when needed.
+6. The page polls `GET /api/status` for the phase and count. When the check
+   ends, it reloads `/api/data`, `/api/local` and `/api/history`.
+7. If a check fails, `data/latest.json` stays in place. The error shows at the top
+   and in `/api/status`.
+
+### Write boundaries
+
+| Action | Reads | Writes |
+| --- | --- | --- |
+| Check or Refresh | `custom_nodes` metadata, git remotes and logs, Manager cache, Comfy Registry API, local files for edit overlap | `data/latest.json`, `data/latest.prev.json`, `data/history.json`, `data/registry_status_cache.json` |
+| Page load and rows | `data/latest.json`, `data/history.json`, `data/notes/notes.json`, `config.json` | None |
+| Pin, ignore, note, save settings | Local config and notes | `config.json`, `data/notes/notes.json` |
+| AI review, AI chat | Git facts, review diff, configured AI endpoint | `git fetch` objects and `FETCH_HEAD` for review (no branch or working tree change) |
+| Safety scan and tools | Node files, `requirements.txt`, OSV.dev, local `pip-audit` / `bandit` | None in the node folder |
+| Update tile (hold 1.5 s + confirm) | Git state in one node folder | Opens a terminal and runs `git fetch`, then fast-forward merge. Resets to upstream only when history was rewritten and the tree is clean |
+| Open folder | Folder path | Opens the file manager only |
+
+Local preferences (notes, ignore list, pins) stay out of `latest.json`,
+`history.json` and Export JSON. The server accepts paths only under
+`custom_nodes` for **Open folder** and **Update**. Static file requests use
+flat file names under `static/` only.
+
+### Limits inside the design
+
+- One refresh at a time. Git workers: 12. Registry status workers: 6.
+  Edit-overlap workers: 6. Network timeout: 30 seconds per remote.
+- Comfy Registry status cache: 24 hours for a good answer, 1 hour for a
+  failed lookup.
+- Edited-file list: up to 100 files. Pack zip limits: 40 MB zip, 200 MB
+  unpacked, 20,000 files.
+- ComfyUI log read: newest log only, up to 4 MB.
+- History: last 60 saved checks. Notes: up to 2,000 characters each.
+- AI review diff: about 8,000 characters, cut at file boundaries. Local diff:
+  about 4,000 characters.
+- The server has no login. It binds to `127.0.0.1` only.
 
 ## How the checks work
 
@@ -297,13 +404,86 @@ compared (`2.6.5` vs `2.7.2`). Values: `older` (newer version in ComfyUI Manager
 `newer` (local newer), `local-version-unknown`, `review` (non-numeric
 versions differ), `unknown` (no version in ComfyUI Manager).
 
+### 4. Load failures and duplicate installs (read-only)
+
+- **Load failures:** the checker finds the newest ComfyUI log file. It looks in
+  `COMFYUI_LOG_DIR`, `log_dir` in `config.json`, `<data_dir>/logs`, and the
+  `logs` or `ComfyUI/logs` folder inside folders with `comfyui` in the name
+  under your home, Documents and Desktop folders. It looks for `Cannot import
+  <path> module for custom nodes: <reason>` and `(IMPORT FAILED): <path>` lines
+  and keeps the active folders from `custom_nodes`. A reason comes from the
+  `Cannot import` line. The newest log only is read, up to 4 MB.
+- **Duplicate installs:** active folders are grouped when they share a ComfyUI
+  Manager pack id or a repository URL (the git remote, the git registry pack
+  repository, or the `pyproject.toml` / pack repository of a non-git folder).
+  URLs are compared after normalisation (case, `www.`, `.git`, `git@` form).
+  Each group lists its folders and the shared pack ids or repository URL.
+- Both checks only read data. They do not change a folder, install, remove or
+  fetch anything.
+
+### 5. Local-edit overlap (read-only)
+
+- **Git nodes:** when an update is available, the checker compares edited local
+  paths (tracked files that differ from `HEAD`, renamed paths, and new
+  untracked files) with the files that the remote commit changes. It uses the
+  remote commit object that the date check already fetched. A fetch failure
+  gives no overlap.
+- **ComfyUI Manager folders:** when a matched folder has a newer pack version,
+  the checker looks for files or folders newer than the `.tracking` file. If
+  there are none, it skips the folder. For the other folders it downloads the
+  installed and the next pack version from the Comfy Registry. It compares the
+  local folder with the installed pack version (edited files) and the
+  installed version with the next version (changed files), then keeps the
+  edited files that the update also changes. The `.comfyignore` rules of the
+  installed pack apply to new local files.
+- Manual folders without `.tracking` are not checked for overlap.
+- Each result item has `edit_overlap`: `files` (up to 50 paths, sorted) and
+  `total`. It is `{"files": [], "total": 0}` for other rows.
+
+### 6. Comfy Registry status (read-only)
+
+- For matched git nodes and matched ComfyUI Manager folders, `registry_status`
+  holds the pack status, the newest version and its status, the `deprecated`
+  flag from the ComfyUI Manager cache, and the status of the installed version.
+- If the installed version equals the newest version, the newest status is
+  used. For another installed version (for example an older version, with a
+  leading `v` removed), the checker reads
+  `GET https://api.comfy.org/nodes/<pack id>/versions/<version>`. Answers are
+  cached for 24 hours in `data/registry_status_cache.json`. A failed lookup
+  leaves `installed_status` empty and is tried again after 1 hour.
+- Values include `NodeVersionStatusFlagged`, `NodeVersionStatusBanned`,
+  `NodeVersionStatusPending`, `NodeVersionStatusActive`, `NodeStatusBanned`,
+  `NodeStatusDeleted`, and the boolean `deprecated`. The UI shows **flagged
+  version**, **latest flagged**, **version deprecated**, **latest deprecated**,
+  **pack banned** and similar badges, with a callout in the open row.
+- The check reads data only. It does not install or change anything.
+  ComfyUI Manager does not install flagged versions.
+
+### 7. Disabled folders (read-only)
+
+- Disabled folders are folders in `custom_nodes/.disabled/*` (hidden entries
+  such as `.trash` are skipped) and folders in `custom_nodes` with a name that
+  ends in `.disabled`. They are not active nodes: `custom_node_dirs()` leaves
+  them out, so they are not counted in `totals`, git, ComfyUI Manager or
+  Manual.
+- Each item records `name`, `base_name`, `kind` (`disabled-dir` or `suffix`),
+  `path`, `version` (from `pyproject.toml`, or the newest git tag when the
+  folder has `.git`), `pack` (from the Comfy Registry match for the base name
+  and `pyproject.toml`, otherwise null), `active` and `also_active`.
+- `active` lists active copies that match by base name (a trailing `@...` part
+  is ignored), by ComfyUI Manager pack id, or by repository URL.
+  `also_active` is true when that list is not empty. The UI shows **Also
+  active** or **Disabled only** and lists the active copies.
+- Separate backup folders such as `disabled_custom_nodes` and
+  `custom_nodes-disabled` are not read.
+
 ## Data output: `data/latest.json`
 
 The checker writes one JSON file with this shape (some fields omitted here):
 
 ```json
 {
-  "version": "1.3.0",
+  "version": "1.8.0",
   "generated_at": "2026-12-19T10:27:43+11:00",
   "duration_seconds": 24.1,
   "paths": {
@@ -312,7 +492,7 @@ The checker writes one JSON file with this shape (some fields omitted here):
     "registry_cache": "...\\user\\__manager\\cache\\881334633_nodes.json"
   },
   "totals": {
-    "active_nodes": 455, "git": 218, "manager_registry": 219, "manual": 18
+    "active_nodes": 455, "git": 218, "manager_registry": 219, "manual": 18, "disabled": 33
   },
   "git": {
     "checked_at": "...",
@@ -423,6 +603,24 @@ Notes for consumers:
   `totals.manager_registry` counts ComfyUI Manager installs.
 - `manager_label` is copied from the newest Manager batch record and may be
   empty for folders added after that snapshot.
+- `load_failures` holds `log_file`, `log_dir`, `log_mtime` and `items` (`name`,
+  `source`, `reason`). `log_file` is empty when no readable ComfyUI log was
+  found. Only active folders are listed.
+- `duplicates` holds `groups`. Each group has `folders` (`name`, `source`,
+  `repository`, `version`, `commit`) and `match_on` (`type` is `pack` or `repo`,
+  `value`, and `name` for a pack id).
+- `git.items[].edit_overlap` and `manual.items[].edit_overlap` hold `files`
+  (up to 50 edited paths that the update also changes) and `total` (all of
+  them). Empty lists mean no known overlap.
+- `git.items[].registry_status` and `manual.items[].registry_status` are `null`
+  for unmatched items, else an object with `pack_status`, `latest_version`,
+  `latest_status`, `latest_deprecated`, `installed_version`,
+  `installed_status` and `installed_deprecated`.
+- `totals.disabled` counts the items in `disabled.items` (not active nodes).
+  `disabled` holds `counts` (`total`, `also_active`, `only`) and `items` with
+  `name`, `base_name`, `kind`, `path`, `version`, `pack` (`id`, `name`,
+  `version`, `repository` and the other pack fields, or null), `active`
+  (`name`, `source`) and `also_active`.
 - Arrays are sorted by folder name (case-insensitive).
 - The UI reads this file through `GET /api/data`.
 
@@ -445,6 +643,11 @@ The server is a standard `ThreadingHTTPServer`. All responses are
 | `GET` | `/api/local` | Local-only data: `notes` (folder -> short note) from `data/notes/notes.json`, and `ignored` (folder names) and `pins` (folder -> `{commit, version}`) from `config.json`. Not part of `data/latest.json` or Export JSON |
 | `POST` | `/api/local` | Save any of `{notes, ignored, pins}`. Notes go to `data/notes/notes.json`; ignore list and pins go to `config.json`. Returns the saved local data |
 | `GET` | `/api/history` | Summary of `data/history.json`: `total_runs`, `nodes` (waiting time and error count per git node), `manual` (waiting time and version state per manual folder), `updated` (git nodes and manual folders that moved to a newer version), `manual_changes` (ComfyUI Manager match and version state changes for manual folders) and `runs` (newest 10 checks). Not part of Export JSON |
+| `POST` | `/api/open-folder` | Open a folder under `custom_nodes` in the system file manager. Body: `{"path": "<absolute path>"}`. Paths outside `custom_nodes` are rejected |
+| `POST` | `/api/update` | Start the update hold action for one git node. Body: `{"name": "<node>"}`. Checks the path under `custom_nodes`, then opens a terminal window and runs `git fetch`, then a fast-forward merge. This is the only API path that can change a node folder |
+| `POST` | `/api/shutdown` | Stop the dashboard server (the **Exit** button in the top bar) |
+| `POST` | `/api/ai/models` | List models from the configured AI endpoint. Body may include `{enabled, base_url, api_key}` to use values from the open Settings window. Returns `{"ok": true, "models": [...]}` |
+| `POST` | `/api/ai/test` | Send a small test prompt to the configured AI endpoint. Returns `{"ok": true, "reply": "..."}` or an error |
 | `POST` | `/api/ai/review` | Review one node update with the configured AI model. Body: `{"name": "<node>"}`. Returns the checked review, the raw reply, the git context, `facts` (system facts for the UI), `parsed_ok`, and `model_input.messages` (the exact system and user messages sent to the model) |
 | `POST` | `/api/ai/chat` | Send chat messages through the backend. Body: `{"messages": [...], "node": "<optional node>"}` |
 | `POST` | `/api/ai/edited-files` | List files the user edited locally in one node and build a note text. Body: `{"name": "<node>"}`. Git nodes are compared with git (`git diff --name-status HEAD` and `git ls-files --others --exclude-standard`). Matched non-git folders are compared by SHA-256 with the exact installed pack version from the Comfy Registry. The AI only writes a short description for each changed file, when AI is on. Returns `note`, `files`, `total`, `truncated`, `ai_used` and `warning` |
@@ -471,14 +674,17 @@ The server is a standard `ThreadingHTTPServer`. All responses are
 ```
 
 `phase` values: `starting`, `scan`, `git` (`done`/`total` count git nodes),
-`manual`, `done`. Only one refresh can run at a time. A new result replaces
+`manual`, `status` (`done`/`total` count Comfy Registry version status
+lookups), `overlap` (`done`/`total` count ComfyUI Manager folders with a
+newer version), `done`. Only one refresh can run at a time. A new result replaces
 `data/latest.json` atomically (write to `.tmp`, then rename). A failed check
 leaves the previous `data/latest.json` in place and reports `error`.
 
 ## Dashboard features
 
-- **Launcher:** `start-dashboard.bat` starts the server and the server opens
-  the page in your browser.
+- **Launcher and Exit:** `start-dashboard.bat` starts the server and the
+  server opens the page in your browser. The **Exit** button in the top bar
+  stops the local server.
 - **Summary graphs** (click a legend row or badge to open the matching list):
   **All nodes** nested ring (outer: Git, ComfyUI Manager, Manual; inner: need
   update, no update), **Updates needed** ring (split by source), **Git
@@ -490,15 +696,23 @@ leaves the previous `data/latest.json` in place and reports `error`.
 - Each panel heading has a round **?** button that explains the table, the
   columns and the action tiles.
 - Open rows show **action tiles** with an icon instead of a long text block:
-  GitHub icon = open the repository, copy icon = copy the terminal command,
-  box icon = copy the pack
-  id, AI icon = **Ask AI about this update**, warning icon = **Safety scan**,
-  shield icon = **Safety tools** (run pip-audit and bandit checks). Evidence
-  is folded under **Why it matches** (`<details>`).
+  copy icon = **Copy or run update** (click copies the git command; hold 1.5 s
+  and confirm runs it in a terminal), AI icon = **Ask AI about this update**,
+  warning icon = **Safety scan**, shield icon = **Safety tools** (run pip-audit
+  and bandit checks). Open the repository with the **Repo ↗** link in the
+  row. Evidence is folded under **Why it matches** (`<details>`).
+- On the right of each open row there is a small 2×2 grid of icon buttons:
+  pin, ignore, copy pack name (when a pack matches) and open this row. Each
+  button has a hover text. Button colour shows the state: blue = pinned,
+  amber = old pin, grey = ignored, dark = not set. The copy icon is blue when
+  a pack name is available. The grid has a thin frame and is about as tall
+  as one action tile.
+  The action tiles take 90% of the row width, so they are about 10% narrower.
 - **All nodes** tab: one table of every folder (git nodes, ComfyUI Manager
   installs and manual folders) with source, status, local version or commit,
-  latest version and pack. Search and chips (source, Update available) filter
-  the list. Click a row to open it in its own tab.
+  latest version and pack. Search and chips (source, Update available, Has
+  note, Local edits, Load failed) filter the list. Click a row to open it in
+  its own tab.
 - **Git nodes** tab: search, status chips (including **ComfyUI Manager**
   when any git node matches, and **Tag behind** when a local version tag is
   older than the newest remote tag), sort (updates first, name, recent local
@@ -506,12 +720,53 @@ leaves the previous `data/latest.json` in place and reports `error`.
   text, local and remote version tags, and a copy button for
   `git -C "<folder>" pull --ff-only`. A git node that also
   matches a pack in ComfyUI Manager gets a **ComfyUI Manager** badge and a
-  detail block with the pack id, latest version and evidence.
+  detail block with the pack id, latest version and evidence. Extra chips:
+  **Local edits**, **Has note** and **Load failed**.
 - **ComfyUI Manager** and **Manual** tabs: both list non-git folders with the
-  ComfyUI Manager cache note, search, chips (all, matched, no match), sort,
-  expandable rows with match evidence, local metadata,
-  Manager label, steps to move a matched folder under Manager control, and a
-  copy button for the pack id.
+  ComfyUI Manager cache note, search, chips, sort, expandable rows with match
+  evidence, local metadata, Manager label, Registry status and overlap
+  warnings, and steps to move a matched folder under Manager control. The
+  quick actions grid has a copy button for the pack name.
+- **Load failures** tab: reads the newest ComfyUI log and lists active folders
+  that failed to load, with the source and the reason from the log. The note
+  line shows the log path and its last change time. Search filters the list.
+  Click a folder to open it in its own tab.
+- **Duplicates** tab: groups active folders that share a repository URL or a
+  ComfyUI Manager pack id. Each group lists the folders (with source and local
+  version or commit), the reason for the match and the repository link. Search
+  filters the groups. Click a folder to open it in its own tab.
+- **Disabled** tab: lists folders in `custom_nodes/.disabled` and folders with
+  a `.disabled` name. Each row shows **Also active** when an active copy has
+  the same base name (a trailing `@...` part is ignored), pack id or repository
+  URL, and lists those active copies. Other rows show **Disabled only**. Search
+  and chips (All, Also active, Disabled only) filter the list. An **Open
+  folder** link opens the folder in Explorer. Disabled folders are not counted
+  as active nodes and are not changed.
+- **AI assistant and safety:** the optional AI assistant can review a git
+  update, answer chat questions about a node and describe local edits in a
+  note. The **Safety scan** tile runs a basic pattern scan and an OSV.dev
+  check of `requirements.txt`. The **Safety tools** tile runs `pip-audit` and
+  `bandit` when they are installed. Settings holds the AI mode, endpoint,
+  model, temperature, max tokens and API key. See **AI assistant** below.
+- **Changes** tab: shows what changed since the last check: new nodes, removed
+  nodes, git status flips, ComfyUI Manager match changes, manual version
+  state changes and local-change flag changes. It compares `latest.json` with
+  `latest.prev.json` (in `changes`) and is not saved as history.
+- **Registry status badges:** matched git nodes and ComfyUI Manager folders
+  show a **flagged version**, **latest flagged**, **version deprecated**,
+  **latest deprecated** or **pack banned** badge from the Comfy Registry. The
+  open row explains the status. The status of the newest version comes from
+  the ComfyUI Manager cache; another installed version is read from
+  `api.comfy.org` and cached for 24 hours. ComfyUI Manager does not install
+  flagged versions.
+- **Edit overlap warning:** a git node with an update or a ComfyUI Manager
+  folder with a newer version shows an **edit overlap** badge when the update
+  changes files that you edited locally. The row shows the first file names
+  under the folder name, with all names in the hover text. The open row lists
+  all of them. The check compares the local edits with the update files. For
+  ComfyUI Manager folders it compares the installed and next pack versions
+  from the Comfy Registry, only when a file or folder is newer than the
+  `.tracking` file.
 - **Help** button: opens a window that explains the purpose, the steps to use the page, and every component on the screen. Close it with the ✕ button, the Esc key, or a click outside the window.
 - **Settings** button: opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. **Auto-detect** fills the values it finds; you can confirm or edit them before **Save**. A folder change starts a new check. A port change needs a server restart. The ComfyUI port is checked by **Auto-detect** and **Validate port**.
 - **Refresh checks** with progress bar and button lock while running.
@@ -521,14 +776,15 @@ leaves the previous `data/latest.json` in place and reports `error`.
   rows. A note shows how many folders were removed since the last refresh.
 - **Stale-data signal**: the top bar shows how long ago the last check finished
   (e.g., "23 min ago") and warns "— data may be old" when older than 30 min.
-- **Open a row in a new tab**: each detail row has an **Open this row** tile
-  that opens a URL like `http://127.0.0.1:8765/#git?q=<folder-name>` in a new
-  tab. It lands on the right tab with that row searched.
+- **Open a row in a new tab**: each detail row has an **Open this row** icon
+  button in the 2×2 quick actions grid. It opens a URL like
+  `http://127.0.0.1:8765/#git?q=<folder-name>` in a new tab. It lands on the
+  right tab with that row searched.
 - **Possible match help**: a manual row with a possible match shows how to
   verify it (compare the folder's `pyproject.toml` project name and repository
   URL with the ComfyUI Manager pack).
 - **Notes, ignore and pin (local only):** each open row has a short note box,
-  **Pin** and **Ignore** tiles. On git rows and matched ComfyUI Manager
+  and **Pin** and **Ignore** icon buttons in the quick actions grid. On git rows and matched ComfyUI Manager
   folders the note box has **List edited files with AI**. For git rows the
   server reads the exact local git changes (tracked files that differ from
   the last commit, plus untracked new files). For ComfyUI Manager folders (and
@@ -571,7 +827,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
   hint for a newer version in ComfyUI Manager.
 - **Export JSON** downloads the current result.
 - Notes section at the bottom explains every status and the limits.
-- Tab is reflected in the URL hash (`#all`, `#git`, `#manager`, `#manual`, `#changes`, `#history`).
+- Tab is reflected in the URL hash (`#all`, `#git`, `#manager`, `#manual`, `#disabled`, `#load-failures`, `#duplicates`, `#changes`, `#history`).
 - No external fonts, scripts, images or network calls from the page.
 
 ## Limits and known behaviour
@@ -593,6 +849,28 @@ leaves the previous `data/latest.json` in place and reports `error`.
   repository; most were the same author with a renamed repository.
 - The checker runs on Windows paths by default but uses `os.path`, so it
   works with `COMFYUI_DATA_DIR` on other systems too.
+- Load failures come from the newest ComfyUI log only. A folder that failed in
+  an older run but loads now shows no failure. If the log is in another folder,
+  set `COMFYUI_LOG_DIR` or `log_dir` in `config.json`.
+- Duplicate installs are found by pack id or repository URL only. Two copies
+  with different repository URLs and no shared pack id are not flagged.
+- For a git node, the edit overlap needs the remote commit object. If the
+  fetch in the check failed, no overlap is shown.
+- For a ComfyUI Manager folder, the edit overlap runs only when a file or
+  folder is newer than `.tracking`. It skips the folder when the pack versions
+  cannot be read or downloaded, or when the archive is over the size limit.
+  Manual folders are not checked.
+- The edit overlap lists at most 50 paths per row. `total` shows the full
+  count.
+- Comfy Registry status is only a label from the registry data. A flagged or
+  deprecated pack can still work. A failed API lookup for another installed
+  version leaves its status unknown. The lookup cache lives in
+  `data/registry_status_cache.json` and is not part of Export JSON.
+- Disabled folders are found only in `custom_nodes/.disabled` and by a
+  `.disabled` suffix on a folder in `custom_nodes`. Hidden entries such as
+  `.trash` and separate backup folders such as `disabled_custom_nodes` are not
+  read. A disabled folder can share a name with an active copy, or can be
+  matched by pack id or repository URL; other copies are not searched.
 - The server has no authentication and should stay on `127.0.0.1`.
 - History is a short local record only (`data/history.json`, last 60 records,
   git nodes and manual folders). A record is added only when a git node status
@@ -761,8 +1039,9 @@ Before you share or publish this project:
 
 - Keep `config.json` local. It can contain an API key and your folder paths.
   It is listed in `.gitignore`.
-- Keep `data/latest.json`, `data/latest.prev.json` and `data/history.json` local.
-  They contain your folder paths and node list. All are listed in `.gitignore`.
+- Keep `data/latest.json`, `data/latest.prev.json`, `data/history.json`,
+  `data/notes/notes.json` and `data/registry_status_cache.json` local. They
+  contain your folder paths and node list. All are listed in `.gitignore`.
 - Do not publish `__pycache__/` or `*.pyc` files.
 - The default data folder is `Documents/ComfyUI` under your home folder. If
   your ComfyUI folder is different, set it in Settings or with

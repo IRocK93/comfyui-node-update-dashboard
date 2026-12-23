@@ -44,6 +44,27 @@ function sampleData() {
         },
       ],
     },
+    load_failures: {
+      log_file: 'C:/ComfyUI/logs/comfyui.log',
+      log_mtime: '2026-01-01T09:00:00+00:00',
+      items: [
+        { name: 'GitNode', source: 'git', reason: "No module named 'foo'" },
+        { name: 'ManualOlder', source: 'manager-registry', reason: 'broken import' },
+      ],
+    },
+    duplicates: {
+      groups: [{
+        folders: [
+          { name: 'GitNode', source: 'git', repository: 'https://github.com/example/other', version: 'v1.0.0', commit: 'aaaaaaa' },
+          { name: 'ManualOlder', source: 'manager-registry', repository: 'https://github.com/example/gitnode', version: '1.0.0', commit: '' },
+        ],
+        match_on: [
+          { type: 'pack', value: 'gitnode', name: 'Git Node' },
+          { type: 'repo', value: 'https://github.com/example/gitnode' },
+        ],
+      }],
+    },
+    disabled: { counts: { total: 0, also_active: 0, only: 0 }, items: [] },
     changes: null,
   };
 }
@@ -224,6 +245,245 @@ test('manual folders show Pinned while pinned and go back to their version statu
   run('renderManualChips()');
   assert.doesNotMatch(els.get('#manual-chips').innerHTML, /pinned-chip has-items/);
   assert.deepEqual(alerts, []);
+});
+
+test('load failures and duplicates tabs render rows, counts and search', () => {
+  const { state, els, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  run('renderMeta(state.data)');
+  assert.equal(els.get('#tab-count-load-failures').textContent, 2);
+  assert.equal(els.get('#tab-count-duplicates').textContent, 1);
+
+  run('renderLoadFailures()');
+  let html = els.get('#load-failures-body').innerHTML;
+  assert.match(html, /GitNode/);
+  assert.match(html, /No module named/);
+  assert.match(html, /data-open-source="manager"/);
+  assert.match(html, /ComfyUI Manager/);
+  assert.match(els.get('#load-failures-note').innerHTML, /comfyui\.log/);
+  assert.equal(els.get('#load-failures-count').textContent, 'Showing 2 of 2 failed nodes.');
+  state.loadFailuresQuery = 'zzz';
+  run('renderLoadFailures()');
+  assert.match(els.get('#load-failures-body').innerHTML, /No load failures match the search/);
+  state.loadFailuresQuery = 'broken';
+  run('renderLoadFailures()');
+  assert.match(els.get('#load-failures-body').innerHTML, /ManualOlder/);
+  assert.doesNotMatch(els.get('#load-failures-body').innerHTML, /GitNode/);
+
+  run('renderDuplicates()');
+  html = els.get('#duplicates-body').innerHTML;
+  assert.match(html, /GitNode/);
+  assert.match(html, /ManualOlder/);
+  assert.match(html, /Same pack id: gitnode/);
+  assert.match(html, /Same repository/);
+  // The repository column shows the shared repository, not the first folder's own URL.
+  assert.match(html, /github\.com\/example\/gitnode/);
+  assert.doesNotMatch(html, /github\.com\/example\/other/);
+  assert.equal(els.get('#duplicates-count').textContent, 'Showing 1 of 1 duplicate group (2 folders).');
+  state.duplicatesQuery = 'zzz';
+  run('renderDuplicates()');
+  assert.match(els.get('#duplicates-body').innerHTML, /No duplicate groups match the search/);
+
+  run('setTab("load-failures")');
+  assert.equal(state.tab, 'load-failures');
+  run('setTab("duplicates")');
+  assert.equal(state.tab, 'duplicates');
+
+  // Older saved checks have no load_failures or duplicates data.
+  delete state.data.load_failures;
+  delete state.data.duplicates;
+  run('renderMeta(state.data)');
+  run('renderLoadFailures()');
+  run('renderDuplicates()');
+  assert.equal(els.get('#tab-count-load-failures').textContent, '–');
+  assert.equal(els.get('#tab-count-duplicates').textContent, '–');
+  assert.match(els.get('#load-failures-note').innerHTML, /No load-failure data/);
+  assert.match(els.get('#duplicates-body').innerHTML, /No duplicate data/);
+});
+
+test('edit overlap badge and file names show on git and manager rows', () => {
+  const { state, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  state.data.git.items[0].edit_overlap = { files: ['nodes.py', 'extra.py'], total: 2 };
+  state.data.manual.items[0].edit_overlap = { files: ['nodes.py', 'a.py', 'b.py', 'c.py'], total: 5 };
+
+  let git = run('gitRow(state.data.git.items[0])');
+  assert.match(git, /edit overlap/);
+  assert.match(git, /nodes\.py, extra\.py/);
+  assert.match(git, /The update changes 2 files that you edited locally/);
+  assert.match(run('gitDetail(state.data.git.items[0])'), /Update touches your local edits \(2\)/);
+
+  const mgr = run('manualRow(state.data.manual.items[0])');
+  assert.match(mgr, /edit overlap/);
+  assert.match(mgr, /nodes\.py, a\.py, b\.py \+2 more/);
+  assert.match(run('manualDetail(state.data.manual.items[0])'), /Update touches your local edits \(5\)/);
+
+  const all = run('allRow(state.data.git.items[0], "git")');
+  assert.match(all, /edit overlap/);
+  assert.match(all, /nodes\.py, extra\.py/);
+
+  state.data.git.items[0].edit_overlap = { files: [], total: 0 };
+  git = run('gitRow(state.data.git.items[0])');
+  assert.doesNotMatch(git, /edit overlap/);
+});
+
+test('registry status badges show on git and manual rows and in detail', () => {
+  const { state, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  state.data.git.items[0].registry_status = {
+    pack_status: 'NodeStatusActive', latest_version: '2.0.0',
+    latest_status: 'NodeVersionStatusFlagged', latest_deprecated: false,
+    installed_version: '2.0.0', installed_status: 'NodeVersionStatusFlagged', installed_deprecated: false,
+  };
+  const git = run('gitRow(state.data.git.items[0])');
+  assert.match(git, /mini-badge danger"[^>]*>flagged version/);
+  assert.match(git, /The Comfy Registry marks your installed version 2\.0\.0 as flagged/);
+  const detail = run('gitDetail(state.data.git.items[0])');
+  assert.match(detail, /Comfy Registry status/);
+  assert.match(detail, /ComfyUI Manager does not install flagged versions/);
+
+  state.data.manual.items[0].registry_status = {
+    pack_status: 'NodeStatusActive', latest_version: '1.2.0',
+    latest_status: 'NodeVersionStatusFlagged', latest_deprecated: false,
+    installed_version: '1.0.0', installed_status: 'NodeVersionStatusActive', installed_deprecated: false,
+  };
+  const mrow = run('manualRow(state.data.manual.items[0])');
+  assert.match(mrow, /latest flagged/);
+  assert.doesNotMatch(mrow, /flagged version/);
+  assert.match(run('manualDetail(state.data.manual.items[0])'), /newest version in the Comfy Registry/);
+
+  state.data.manual.items[0].registry_status = {
+    pack_status: 'NodeStatusActive', latest_version: '1.2.0',
+    latest_status: 'NodeVersionStatusFlagged', latest_deprecated: false,
+    installed_version: '1.0.0', installed_status: 'NodeVersionStatusDeleted', installed_deprecated: true,
+  };
+  const deleted = run('manualRow(state.data.manual.items[0])');
+  assert.match(deleted, /deleted version/);
+  assert.match(deleted, /latest flagged/);
+  assert.doesNotMatch(deleted, /version deprecated/);
+  assert.match(run('manualDetail(state.data.manual.items[0])'), /status <strong>Deleted<\/strong>, <strong>deprecated<\/strong>/);
+
+  state.data.manual.items[1].registry_status = {
+    pack_status: 'NodeStatusActive', latest_version: '1.0.1',
+    latest_status: 'NodeVersionStatusActive', latest_deprecated: true,
+    installed_version: '1.0.0', installed_status: 'NodeVersionStatusActive', installed_deprecated: false,
+  };
+  assert.match(run('manualRow(state.data.manual.items[1])'), /latest deprecated/);
+
+  state.data.git.items[0].registry_status = null;
+  assert.doesNotMatch(run('gitRow(state.data.git.items[0])'), /flagged version/);
+  assert.doesNotMatch(run('gitDetail(state.data.git.items[0])'), /Comfy Registry status/);
+});
+
+test('chips filter by note, local edits and load failures', () => {
+  const { state, els, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  state.local = { notes: { GitNode: 'fix', ManualOlder: 'check' }, ignored: [], pins: {} };
+  state.data.git.items[0].edit_overlap = { files: ['a.py'], total: 1 };
+  state.data.manual.items[0].edit_overlap = { files: ['x.py'], total: 1 };
+  run('renderGitChips()');
+  const gchips = els.get('#git-chips').innerHTML;
+  assert.match(gchips, /data-filter="has-note"[^>]*>Has note <span class="chip-count">1/);
+  assert.match(gchips, /data-filter="dirty"[^>]*>Local edits <span class="chip-count">1/);
+  assert.match(gchips, /data-filter="load-failed"[^>]*>Load failed <span class="chip-count">1/);
+  state.gitFilter = 'has-note';
+  assert.equal(run('gitFiltered().length'), 1);
+  state.gitFilter = 'load-failed';
+  assert.equal(run('gitFiltered().length'), 1);
+  state.gitFilter = 'dirty';
+  assert.equal(run('gitFiltered().length'), 1);
+  state.gitFilter = 'all';
+
+  run('renderManualChips()');
+  const mchips = els.get('#manual-chips').innerHTML;
+  assert.match(mchips, /data-filter="has-note"[^>]*>Has note <span class="chip-count">1/);
+  assert.match(mchips, /data-filter="local-edits"[^>]*>Local edits <span class="chip-count">1/);
+  assert.match(mchips, /data-filter="load-failed"[^>]*>Load failed <span class="chip-count">1/);
+  state.manualFilter = 'local-edits';
+  assert.equal(run('manualFiltered().length'), 1);
+  state.manualFilter = 'load-failed';
+  assert.equal(run('manualFiltered().length'), 1);
+  state.manualFilter = 'all';
+
+  run('renderAllChips()');
+  const achips = els.get('#all-chips').innerHTML;
+  assert.match(achips, /data-filter="has-note"[^>]*>Has note <span class="chip-count">2/);
+  assert.match(achips, /data-filter="local-edits"[^>]*>Local edits <span class="chip-count">2/);
+  assert.match(achips, /data-filter="load-failed"[^>]*>Load failed <span class="chip-count">2/);
+});
+
+test('disabled tab shows active copies and disabled-only folders', () => {
+  const { state, els, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  state.data.disabled = {
+    counts: { total: 2, also_active: 1, only: 1 },
+    items: [
+      {
+        name: 'Foo@nightly', base_name: 'Foo', kind: 'disabled-dir',
+        path: 'C:/nodes/.disabled/Foo@nightly', version: '0.9.0',
+        pack: { id: 'foo', name: 'Foo', version: '1.0', repository: '' },
+        active: [{ name: 'GitNode', source: 'git' }], also_active: true,
+      },
+      {
+        name: 'Bar.disabled', base_name: 'Bar', kind: 'suffix',
+        path: 'C:/nodes/Bar.disabled', version: '', pack: null,
+        active: [], also_active: false,
+      },
+    ],
+  };
+  run('renderDisabled()');
+  const html = els.get('#disabled-body').innerHTML;
+  assert.match(html, /Foo@nightly/);
+  assert.match(html, /in the \.disabled folder/);
+  assert.match(html, /Also active/);
+  assert.match(html, /Disabled only/);
+  assert.match(html, /data-open-source="git" data-open-name="GitNode"/);
+  assert.match(els.get('#disabled-chips').innerHTML, /data-filter="also-active"[^>]*>Also active <span class="chip-count">1/);
+  state.disabledFilter = 'only';
+  run('renderDisabled()');
+  assert.doesNotMatch(els.get('#disabled-body').innerHTML, /Foo@nightly/);
+  assert.match(els.get('#disabled-body').innerHTML, /Bar\.disabled/);
+  run('renderMeta(state.data)');
+  assert.equal(els.get('#tab-count-disabled').textContent, 2);
+  run('setTab("disabled")');
+  assert.equal(state.tab, 'disabled');
+});
+
+test('detail quick actions show state colours and a 2x2 grid', async () => {
+  const serverLocal = { notes: {}, ignored: [], pins: {} };
+  const fetchImpl = async (path, opts = {}) => {
+    if (path === '/api/local' && opts.method === 'POST') {
+      Object.assign(serverLocal, JSON.parse(opts.body));
+      return jsonRes(serverLocal);
+    }
+    if (path === '/api/local') return jsonRes(serverLocal);
+    throw new Error('Unexpected fetch: ' + path);
+  };
+
+  const { state, run } = loadApp(fetchImpl);
+  state.data = sampleData();
+  let html = run('manualDetail(state.data.manual.items[0])');
+  assert.match(html, /class="quick-actions"/);
+  assert.match(html, /class="quick-btn " title="Pin at this version\./);
+  assert.match(html, /class="quick-btn copy-pack copy-btn" title="Copy pack name: pack-older"/);
+  assert.match(html, /class="quick-btn open-row" title="Open this row in a new tab\."/);
+  assert.match(html, /title="Ignore this folder\./);
+  assert.doesNotMatch(html, /Action tiles.*Pack|copy-btn.*Latest version/);
+  // An unmatched folder keeps the 2x2 shape with a spacer.
+  const unmatched = run('manualDetail(state.data.manual.items[1])');
+  assert.match(unmatched, /class="quick-spacer"/);
+  assert.doesNotMatch(unmatched, /Copy pack name/);
+
+  await run('pinNode("ManualOlder")');
+  await run('setIgnored("ManualOlder", true)');
+  html = run('manualDetail(state.data.manual.items[0])');
+  assert.match(html, /class="quick-btn pinned" title="Pinned at 1\.0\.0\. Remove pin\."[^>]*data-action="unpin:ManualOlder"/);
+  assert.match(html, /class="quick-btn ignored" title="Ignored\./);
+  assert.match(html, /data-action="unignore:ManualOlder"/);
+
+  state.local.pins.ManualOlder = { commit: '', version: '0.9.0' };
+  html = run('manualDetail(state.data.manual.items[0])');
+  assert.match(html, /class="quick-btn pinned stale" title="Old pin: 0\.9\.0\./);
 });
 
 test('quick pin and unpin toggles save one after the other', async () => {
