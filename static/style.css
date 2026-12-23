@@ -983,6 +983,7 @@ button.action-tile:active { transform: translateY(1px); }
 .changes-list li { margin: var(--space-1) 0; }
 .change-new { color: #4ade80; }
 .change-removed { color: #f87171; }
+.change-disabled { color: #9aa7ba; }
 
 /* ---------- Responsive ---------- */
 

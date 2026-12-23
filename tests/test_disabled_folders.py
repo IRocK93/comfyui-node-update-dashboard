@@ -44,6 +44,29 @@ class DisabledFolderTests(unittest.TestCase):
         with mock.patch.object(checker, "CUSTOM", self.custom):
             self.assertEqual(checker.custom_node_dirs(), ["LiveNode"])
 
+    def test_compute_changes_labels_disabled_nodes(self):
+        prev = {
+            "generated_at": "2026-01-01T09:00:00+00:00",
+            "git": {"items": [
+                {"name": "Foo", "status": "up-to-date"},
+                {"name": "Bar", "status": "up-to-date"},
+                {"name": "Gone", "status": "up-to-date"},
+            ]},
+            "manual": {"items": []},
+        }
+        curr = {
+            "generated_at": "2026-01-01T10:00:00+00:00",
+            "git": {"items": []},
+            "manual": {"items": []},
+            "disabled": {"items": [
+                {"name": "Foo", "base_name": "Foo", "kind": "disabled-dir"},
+                {"name": "Bar.disabled", "base_name": "Bar", "kind": "suffix"},
+            ]},
+        }
+        changes = checker.compute_changes(curr, prev)
+        self.assertEqual(changes["disabled_nodes"], ["Bar", "Foo"])
+        self.assertEqual(changes["removed_nodes"], ["Gone"])
+
     def test_scan_marks_folders_with_an_active_copy(self):
         pack = {
             "id": "bar-pack", "name": "Bar Pack", "status": "NodeStatusActive",

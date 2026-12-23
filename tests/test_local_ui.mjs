@@ -186,6 +186,34 @@ test('changes tab shows version state labels', () => {
   assert.doesNotMatch(html, /older → same/);
 });
 
+test('changes tab labels folders moved to disabled as not removed', () => {
+  const { state, els, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  state.data.disabled = {
+    counts: { total: 3, also_active: 0, only: 3 },
+    items: [
+      { name: 'OldNode.disabled', base_name: 'OldNode', kind: 'suffix' },
+      { name: 'Moved', base_name: 'Moved', kind: 'disabled-dir' },
+      { name: 'ExtraMoved', base_name: 'ExtraMoved', kind: 'disabled-dir' },
+    ],
+  };
+  state.data.changes = {
+    previous_generated_at: '2026-01-01T09:00:00+00:00',
+    new_nodes: [],
+    removed_nodes: ['OldNode', 'Moved', 'ReallyGone'],
+    disabled_nodes: ['ExtraMoved'],
+    git_status_changes: [], registry_changes: [], version_state_changes: [], dirty_changes: [],
+  };
+  run('renderChanges()');
+  const html = els.get('#changes-body').innerHTML;
+  assert.match(html, /Moved to disabled/);
+  assert.match(html, /→ <strong>Moved<\/strong> moved to disabled \(still on disk; see the Disabled tab\)/);
+  assert.match(html, /→ <strong>OldNode<\/strong> moved to disabled/);
+  assert.match(html, /→ <strong>ExtraMoved<\/strong> moved to disabled/);
+  assert.match(html, /Removed nodes <span class="chip-count">1<\/span>.*ReallyGone/);
+  assert.doesNotMatch(html, /change-removed">− (Moved|OldNode|ExtraMoved)/);
+});
+
 test('manual folders show Pinned while pinned and go back to their version status after unpin', async () => {
   const serverLocal = { notes: {}, ignored: [], pins: {} };
   const fetchImpl = async (path, opts = {}) => {

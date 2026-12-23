@@ -616,6 +616,12 @@ Notes for consumers:
   for unmatched items, else an object with `pack_status`, `latest_version`,
   `latest_status`, `latest_deprecated`, `installed_version`,
   `installed_status` and `installed_deprecated`.
+- `changes` holds `previous_generated_at`, `new_nodes`, `removed_nodes`,
+  `disabled_nodes`, `git_status_changes`, `registry_changes`,
+  `version_state_changes` and `dirty_changes`. `disabled_nodes` lists folders
+  that left the active lists and now match an item in `disabled.items` by
+  name or base name. `removed_nodes` lists only folders with no disabled
+  item.
 - `totals.disabled` counts the items in `disabled.items` (not active nodes).
   `disabled` holds `counts` (`total`, `also_active`, `only`) and `items` with
   `name`, `base_name`, `kind`, `path`, `version`, `pack` (`id`, `name`,
@@ -748,10 +754,12 @@ leaves the previous `data/latest.json` in place and reports `error`.
   check of `requirements.txt`. The **Safety tools** tile runs `pip-audit` and
   `bandit` when they are installed. Settings holds the AI mode, endpoint,
   model, temperature, max tokens and API key. See **AI assistant** below.
-- **Changes** tab: shows what changed since the last check: new nodes, removed
-  nodes, git status flips, ComfyUI Manager match changes, manual version
-  state changes and local-change flag changes. It compares `latest.json` with
-  `latest.prev.json` (in `changes`) and is not saved as history.
+- **Changes** tab: shows what changed since the last check: new nodes,
+  removed nodes, folders moved to disabled, git status flips, ComfyUI Manager
+  match changes, manual version state changes and local-change flag changes.
+  A folder that left the active lists but still exists under `disabled.items`
+  is labelled **Moved to disabled**, not removed. It compares `latest.json`
+  with `latest.prev.json` (in `changes`) and is not saved as history.
 - **Registry status badges:** matched git nodes and ComfyUI Manager folders
   show a **flagged version**, **latest flagged**, **version deprecated**,
   **latest deprecated** or **pack banned** badge from the Comfy Registry. The

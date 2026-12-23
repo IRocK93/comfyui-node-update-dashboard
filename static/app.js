@@ -297,7 +297,7 @@ const INFO = {
   'panel-changes': {
     title: 'Changes since last check',
     sub: 'Changes panel',
-    body: '<p>Compares the two newest saved checks. It lists new and removed nodes, git status changes, ComfyUI Manager match changes, version state changes and dirty state changes.</p><p>Open <strong>History</strong> to see more than two checks.</p>',
+    body: '<p>Compares the two newest saved checks. It lists new nodes, removed nodes, folders moved to disabled, git status changes, ComfyUI Manager match changes, version state changes and dirty state changes.</p><p><strong>Moved to disabled</strong> means the folder left the active lists but still exists in the Disabled tab. It is not removed.</p><p>Open <strong>History</strong> to see more than two checks.</p>',
   },
   'ai-assistant': {
     title: 'AI assistant',
@@ -611,8 +611,9 @@ function renderMeta(d) {
   let changeCount = 0;
   if (ch) {
     changeCount = (ch.new_nodes || []).length + (ch.removed_nodes || []).length +
-      (ch.git_status_changes || []).length + (ch.registry_changes || []).length +
-      (ch.version_state_changes || []).length + (ch.dirty_changes || []).length;
+      (ch.disabled_nodes || []).length + (ch.git_status_changes || []).length +
+      (ch.registry_changes || []).length + (ch.version_state_changes || []).length +
+      (ch.dirty_changes || []).length;
   }
   $('#tab-count-changes').textContent = changeCount;
   const lfCountEl = $('#tab-count-load-failures');
@@ -1971,15 +1972,41 @@ function renderChanges() {
     return `<div class="changes-section"><h3>${esc(title)} <span class="chip-count">${items.length}</span></h3><ul class="changes-list">${items.map(renderFn).join('')}</ul></div>`;
   }
 
+  // Old saved results may list a folder that still exists under disabled as removed.
+  const disabledKeys = new Set();
+  for (const it of ((state.data.disabled || {}).items || [])) {
+    for (const value of [it.name, it.base_name]) {
+      const key = String(value || '').trim().toLowerCase();
+      if (key) disabledKeys.add(key);
+    }
+  }
+  const moved = [];
+  const movedSeen = new Set();
+  for (const name of (ch.disabled_nodes || [])) {
+    const key = String(name || '').trim().toLowerCase();
+    if (key && !movedSeen.has(key)) { movedSeen.add(key); moved.push(name); }
+  }
+  const removed = [];
+  for (const name of (ch.removed_nodes || [])) {
+    const key = String(name || '').trim().toLowerCase();
+    if (disabledKeys.has(key)) {
+      if (!movedSeen.has(key)) { movedSeen.add(key); moved.push(name); }
+    } else {
+      removed.push(name);
+    }
+  }
+
   parts.push(section('New nodes', ch.new_nodes, (n) => `<li class="change-new">+ ${esc(n)}</li>`));
-  parts.push(section('Removed nodes', ch.removed_nodes, (n) => `<li class="change-removed">− ${esc(n)}</li>`));
+  parts.push(section('Moved to disabled', moved, (n) => `<li class="change-disabled">→ <strong>${esc(n)}</strong> moved to disabled (still on disk; see the Disabled tab)</li>`));
+  parts.push(section('Removed nodes', removed, (n) => `<li class="change-removed">− ${esc(n)}</li>`));
   parts.push(section('Git status changes', ch.git_status_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
   parts.push(section('ComfyUI Manager match changes', ch.registry_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
   parts.push(section('Version state changes', ch.version_state_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(historyStateLabel(c.old))} → ${esc(historyStateLabel(c.new))}</li>`));
   parts.push(section('Dirty state changes', ch.dirty_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${c.old ? 'dirty' : 'clean'} → ${c.new ? 'dirty' : 'clean'}</li>`));
 
-  const hasAny = ch.new_nodes.length || ch.removed_nodes.length || ch.git_status_changes.length ||
-    ch.registry_changes.length || ch.version_state_changes.length || ch.dirty_changes.length;
+  const hasAny = (ch.new_nodes || []).length || moved.length || removed.length ||
+    (ch.git_status_changes || []).length || (ch.registry_changes || []).length ||
+    (ch.version_state_changes || []).length || (ch.dirty_changes || []).length;
   if (!hasAny) {
     parts.push('<p class="muted">No changes since the last check.</p>');
   }

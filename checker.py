@@ -2186,6 +2186,7 @@ def compute_changes(current, previous):
         "previous_generated_at": previous.get("generated_at", ""),
         "new_nodes": [],
         "removed_nodes": [],
+        "disabled_nodes": [],
         "git_status_changes": [],
         "registry_changes": [],
         "version_state_changes": [],
@@ -2198,6 +2199,14 @@ def compute_changes(current, previous):
     curr_manual = {it["name"]: it for it in (current.get("manual") or {}).get("items", []) if isinstance(it, dict)}
 
     all_names = set(prev_git) | set(curr_git) | set(prev_manual) | set(curr_manual)
+    disabled_keys = set()
+    for item in (current.get("disabled") or {}).get("items", []):
+        if not isinstance(item, dict):
+            continue
+        for field in ("name", "base_name"):
+            key = str(item.get(field) or "").strip().lower()
+            if key:
+                disabled_keys.add(key)
 
     for name in sorted(all_names, key=str.lower):
         in_prev_git = name in prev_git
@@ -2209,9 +2218,12 @@ def compute_changes(current, previous):
         if (in_curr_git or in_curr_manual) and not (in_prev_git or in_prev_manual):
             changes["new_nodes"].append(name)
             continue
-        # Removed node
+        # Removed node. A folder now on the disabled list is not removed.
         if (in_prev_git or in_prev_manual) and not (in_curr_git or in_curr_manual):
-            changes["removed_nodes"].append(name)
+            if name.strip().lower() in disabled_keys:
+                changes["disabled_nodes"].append(name)
+            else:
+                changes["removed_nodes"].append(name)
             continue
 
         # Git status changes
