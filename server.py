@@ -193,7 +193,7 @@ def candidate_dirs(current):
 def local_payload(cfg):
     """Local-only data: per-node notes, ignored list and pins. Never exported."""
     return {
-        "notes": checker.clean_notes(cfg.get("notes")),
+        "notes": checker.load_notes(),
         "ignored": checker.clean_ignored(cfg.get("ignored")),
         "pins": checker.clean_pins(cfg.get("pins")),
     }
@@ -863,6 +863,129 @@ def apply_review_facts(parsed, ctx, parsed_ok=True):
     return parsed
 
 
+EDITED_FILES_SYSTEM_PROMPT = (
+    "You write a short note for a ComfyUI custom node in a local dashboard. "
+    "The note lists the files that the owner edited locally on this computer. "
+    "You receive exact file facts: a list of edited files with a status, and a cut "
+    "diff of changed files. These are the only files you may mention.\n\n"
+    "RULES\n"
+    "- Use only the files in the facts list. Do not add, remove, or rename files.\n"
+    "- For each file, write one short plain sentence (15 words or less) about what "
+    "changed, based only on the diff.\n"
+    "- If the diff shows no change for a file (untracked, deleted, or a cut diff), "
+    "write only the status, for example \"new file\" or \"deleted\". Do not guess.\n"
+    "- Do not invent line numbers, features, or errors.\n\n"
+    "REPLY FORMAT\n"
+    "Reply ONLY as a JSON object: "
+    "{\"files\": [{\"path\": \"<exact path from the facts>\", \"summary\": \"<short plain text>\"}]}."
+)
+
+
+def parse_json_content(content):
+    """Parse a JSON object from a model reply (plain or fenced). Return None on failure."""
+    txt = (content or "").strip()
+    if txt.startswith("```"):
+        txt = txt.strip("`").strip()
+        if txt.lower().startswith("json"):
+            txt = txt[4:].strip()
+    try:
+        parsed = json.loads(txt)
+    except Exception:  # noqa: BLE001
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def apply_edited_files_ai(parsed, facts):
+    """Keep AI summaries only for files in the facts. Return path -> summary."""
+    out = {}
+    if not isinstance(parsed, dict):
+        return out
+    items = parsed.get("files")
+    if not isinstance(items, list):
+        return out
+    files = (facts or {}).get("files") or []
+    known = {_norm_path(f.get("path")): f.get("path") for f in files}
+    new_files = {f.get("path") for f in files if f.get("status") == "?"}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        path = known.get(_norm_path(item.get("path")))
+        if not path or path in out or path in new_files:
+            continue
+        summary = " ".join(str(item.get("summary") or "").split())
+        if not summary:
+            continue
+        if any(_norm_path(p) not in known for p in PATH_TOKEN_RE.findall(summary)):
+            continue
+        out[path] = summary[:160]
+    return out
+
+
+def edited_file_line(f, summary=""):
+    label = str(f.get("label") or "modified")
+    if f.get("old_path"):
+        label += f" from {f['old_path']}"
+    line = f"- {f['path']} ({label})"
+    if summary and summary.lower() != label.lower():
+        line += f": {summary}"
+    return line
+
+
+def build_edited_files_note(facts, summaries=None):
+    """Build the note text from the file facts only. AI summaries are optional."""
+    limit = checker.LOCAL_NOTE_MAX
+    files = (facts or {}).get("files") or []
+    total = int((facts or {}).get("total") or len(files))
+    summaries = summaries or {}
+    if not files:
+        return (facts or {}).get("empty_text") or (
+            "No manually edited files found. Tracked files match the last commit "
+            "and there are no untracked files."
+        )
+    header = (facts or {}).get("header") or "Edited files (based on git, not committed):"
+    lines = [header]
+    used = len(header)
+    shown = 0
+    for f in files:
+        line = edited_file_line(f, summaries.get(f.get("path"), ""))
+        rest_after = total - shown - 1
+        tail_len = 0
+        if rest_after > 0:
+            tail_len = len(f"\n... and {rest_after} more file{'' if rest_after == 1 else 's'}.")
+        if used + 1 + len(line) + tail_len > limit:
+            break
+        lines.append(line)
+        used += 1 + len(line)
+        shown += 1
+    rest = total - shown
+    if rest > 0:
+        lines.append(f"... and {rest} more file{'' if rest == 1 else 's'}.")
+    return "\n".join(lines)[:limit]
+
+
+def edited_files_facts(name):
+    """Get edited-file facts for one node: git, or the exact Comfy Registry pack."""
+    if not os.path.isfile(checker.LATEST):
+        return {"error": "No check data yet. Run Refresh checks first."}
+    try:
+        with open(checker.LATEST, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"Cannot read the check data: {exc}"}
+    for it in ((data.get("git") or {}).get("items") or []):
+        if it.get("name") == name:
+            return checker.edited_files(name)
+    for it in ((data.get("manual") or {}).get("items") or []):
+        if it.get("name") != name:
+            continue
+        pack = it.get("pack") or {}
+        version = str((it.get("local") or {}).get("version") or "")
+        if not (it.get("matched") and pack.get("id") and version):
+            return {"error": "This folder has no git folder and no matching pack version in ComfyUI Manager. Edited files cannot be listed."}
+        return checker.registry_edited_files(name, pack.get("id"), version)
+    return {"error": "Node not found in the latest check."}
+
+
 SAFETY_ISSUE_KEYWORDS = {
     "eval or exec": r"\b(eval|exec)\b|arbitrary code execution",
     "subprocess": r"\bsubprocess\b",
@@ -1367,16 +1490,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self.send_json({"error": err}, status=400)
                 return
-            parsed = None
-            try:
-                txt = (content or "").strip()
-                if txt.startswith("```"):
-                    txt = txt.strip("`").strip()
-                    if txt.lower().startswith("json"):
-                        txt = txt[4:].strip()
-                parsed = json.loads(txt)
-            except Exception:  # noqa: BLE001
-                parsed = None
+            parsed = parse_json_content(content)
             parsed_ok = isinstance(parsed, dict)
             parsed = apply_review_facts(
                 parsed if parsed_ok else {}, ctx, parsed_ok=parsed_ok
@@ -1391,6 +1505,72 @@ class Handler(BaseHTTPRequestHandler):
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ]},
+            })
+        elif path == "/api/ai/edited-files":
+            body = self.read_json_body()
+            if not isinstance(body, dict):
+                self.send_json({"error": "Bad request body."}, status=400)
+                return
+            name = str(body.get("name") or "").strip()
+            if not name:
+                self.send_json({"error": "Node name is required."}, status=400)
+                return
+            cfg = checker.load_config()
+            checker.set_data_dir(cfg["data_dir"])
+            ai = cfg.get("ai") or {}
+            try:
+                facts = edited_files_facts(name)
+            except Exception as exc:  # noqa: BLE001
+                self.send_json({"error": f"Edited files failed: {type(exc).__name__}: {exc}"}, status=400)
+                return
+            if facts.get("error"):
+                self.send_json({"error": facts["error"]}, status=400)
+                return
+            warning = ""
+            summaries = {}
+            ai_used = False
+            # Only ask the AI when there is a diff to describe.
+            if facts["total"] > 0 and facts.get("diff"):
+                if not ai.get("enabled") or not ai.get("base_url"):
+                    warning = "AI is not configured, so the list has no AI descriptions."
+                else:
+                    fact_lines = [f"Total edited files: {facts['total']}."]
+                    for f in facts["files"]:
+                        label = str(f.get("label") or "modified")
+                        if f.get("old_path"):
+                            label += f" (old path: {f['old_path']})"
+                        fact_lines.append(f"- {f['path']} [{label}]")
+                    if facts.get("truncated"):
+                        fact_lines.append(f"Only the first {len(facts['files'])} files are listed.")
+                    fact_lines.append("Local diff of changed files:")
+                    fact_lines.append(facts["diff"])
+                    if facts.get("diff_truncated"):
+                        fact_lines.append("The local diff was cut at 4,000 characters.")
+                    user = (
+                        f"Node: {name}\n\nFile facts (edited files):\n" + "\n".join(fact_lines)
+                        + "\n\nTask: write one short summary for each edited file. Reply as JSON only."
+                    )
+                    content, err = call_llm(cfg, [
+                        {"role": "system", "content": EDITED_FILES_SYSTEM_PROMPT},
+                        {"role": "user", "content": user},
+                    ], json_mode=True)
+                    if err:
+                        warning = "The AI assistant failed: " + err + " The list uses file facts only."
+                    else:
+                        parsed = parse_json_content(content)
+                        if parsed is None:
+                            warning = "The AI reply was not valid JSON. The list uses file facts only."
+                        else:
+                            summaries = apply_edited_files_ai(parsed, facts)
+                            ai_used = True
+            note = build_edited_files_note(facts, summaries)
+            self.send_json({
+                "note": note,
+                "files": facts["files"],
+                "total": facts["total"],
+                "truncated": facts["truncated"],
+                "ai_used": ai_used,
+                "warning": warning,
             })
         elif path == "/api/safety/start":
             body = self.read_json_body()

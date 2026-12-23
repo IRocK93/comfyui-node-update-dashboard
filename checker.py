@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
+import difflib
+import hashlib
+import io
 import json
 import os
 import re
@@ -28,7 +31,8 @@ import threading
 import subprocess
 import time
 import tomllib
-from urllib.parse import urlsplit
+import zipfile
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 APP_VERSION = "1.5.0"
@@ -55,8 +59,12 @@ LATEST = os.path.join(HERE, "data", "latest.json")
 PREV = os.path.join(HERE, "data", "latest.prev.json")
 HISTORY = os.path.join(HERE, "data", "history.json")
 HISTORY_MAX_RUNS = 60
-LOCAL_NOTE_MAX = 500
+LOCAL_NOTE_MAX = 2000
 CONFIG_LOCK = threading.Lock()
+NOTES_DIR = os.path.join(HERE, "data", "notes")
+NOTES = os.path.join(NOTES_DIR, "notes.json")
+NOTES_VERSION = 1
+NOTES_LOCK = threading.Lock()
 
 DATA = CUSTOM = MANAGER_DIR = MANAGER_HISTORY = MANAGER_CACHE = ""
 
@@ -115,27 +123,32 @@ def clean_pins(raw):
     return out
 
 
+def _read_config_raw():
+    """Return the raw config.json object, or None when it is missing or bad."""
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:  # noqa: BLE001
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
 def load_config():
     """Read config.json. Return defaults when the file is missing or bad."""
     out = {
         "data_dir": "", "port": DEFAULT_PORT, "comfyui_port": DEFAULT_COMFYUI_PORT,
-        "notes": {}, "ignored": [], "pins": {},
+        "ignored": [], "pins": {},
         "ai": {
             "enabled": False, "base_url": "", "model": "", "api_key": "",
             "endpoint_type": "", "preset": "",
             "temperature": 0.2, "max_tokens": 4096,
         },
     }
-    try:
-        with open(CONFIG, encoding="utf-8") as f:
-            raw = json.load(f)
-    except Exception:  # noqa: BLE001
-        return out
-    if not isinstance(raw, dict):
+    raw = _read_config_raw()
+    if raw is None:
         return out
     if isinstance(raw.get("data_dir"), str):
         out["data_dir"] = raw["data_dir"].strip()
-    out["notes"] = clean_notes(raw.get("notes"))
     out["ignored"] = clean_ignored(raw.get("ignored"))
     out["pins"] = clean_pins(raw.get("pins"))
     for key in ("port", "comfyui_port"):
@@ -177,18 +190,80 @@ def save_config(cfg):
     return CONFIG
 
 
+def _write_notes(notes):
+    """Write notes.json. The caller holds NOTES_LOCK."""
+    os.makedirs(NOTES_DIR, exist_ok=True)
+    tmp = f"{NOTES}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"version": NOTES_VERSION, "notes": notes}, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, NOTES)
+
+
+def _read_notes_file():
+    """Return the notes map, or None when notes.json is missing or bad."""
+    try:
+        with open(NOTES, encoding="utf-8") as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        return None
+    except Exception:  # noqa: BLE001
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return clean_notes(raw.get("notes"))
+
+
+def load_notes():
+    """Read local notes from data/notes/notes.json.
+
+    Notes from older versions were kept in config.json. Move them to the
+    notes file once, then remove them from config.json.
+    """
+    with NOTES_LOCK:
+        notes = _read_notes_file()
+    if notes is not None:
+        return notes
+    return _migrate_notes()
+
+
+def _migrate_notes():
+    """Move notes from config.json to notes.json. Return the moved notes."""
+    with NOTES_LOCK:
+        # Check again in case another request moved the notes first.
+        notes = _read_notes_file()
+        if notes is not None:
+            return notes
+        raw_cfg = _read_config_raw()
+        if raw_cfg is None or "notes" not in raw_cfg:
+            return {}
+        notes = clean_notes(raw_cfg.pop("notes"))
+        _write_notes(notes)
+    with CONFIG_LOCK:
+        save_config(load_config())
+    return notes
+
+
+def save_notes(raw):
+    """Save local notes in data/notes/notes.json. Return the clean notes."""
+    notes = clean_notes(raw)
+    with NOTES_LOCK:
+        _write_notes(notes)
+    return notes
+
+
 def save_local_config(patch):
-    """Save local notes, ignore list and pins in config.json. Return the full config."""
+    """Save local notes in data/notes/notes.json and ignore list/pins in config.json."""
     patch = patch if isinstance(patch, dict) else {}
+    if "notes" in patch:
+        save_notes(patch.get("notes"))
     with CONFIG_LOCK:
         cfg = load_config()
-        if "notes" in patch:
-            cfg["notes"] = clean_notes(patch.get("notes"))
         if "ignored" in patch:
             cfg["ignored"] = clean_ignored(patch.get("ignored"))
         if "pins" in patch:
             cfg["pins"] = clean_pins(patch.get("pins"))
-        save_config(cfg)
+        if "ignored" in patch or "pins" in patch:
+            save_config(cfg)
     return cfg
 
 
@@ -366,6 +441,52 @@ def parse_ls_remote(stdout):
     return remote_head, default_branch, heads
 
 
+SEMVER_TAG_RE = re.compile(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?$")
+
+
+def semver_key(tag):
+    """Version number of a tag like v1.2.3 or 1.2.3, else None.
+
+    Tags with a suffix (for example v1.2.3-beta) are ignored.
+    """
+    m = SEMVER_TAG_RE.match(str(tag or "").strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def best_semver_tag(tags):
+    """Highest stable version tag from tag names, or ''."""
+    best_name, best_key = "", None
+    for tag in tags:
+        key = semver_key(tag)
+        if key is not None and (best_key is None or key > best_key):
+            best_name, best_key = tag, key
+    return best_name
+
+
+def parse_ls_remote_tags(stdout):
+    """Tag names from `git ls-remote` output (peeled ^{} lines are skipped)."""
+    tags = []
+    for line in str(stdout or "").splitlines():
+        _, _, right = line.partition("\t")
+        right = right.strip()
+        if right.startswith("refs/tags/") and not right.endswith("^{}"):
+            tags.append(right[len("refs/tags/"):])
+    return tags
+
+
+def compare_tags(local_tag, remote_tag):
+    """'same', 'behind', 'ahead', or '' when a tag is missing."""
+    lk = semver_key(local_tag)
+    rk = semver_key(remote_tag)
+    if lk is None or rk is None:
+        return ""
+    if lk == rk:
+        return "same"
+    return "behind" if lk < rk else "ahead"
+
+
 def parse_status_header(header):
     info = {"branch": "", "detached": False, "upstream": "", "ahead": 0, "behind": 0}
     if not header:
@@ -403,6 +524,7 @@ def git_error_item(name, message):
         "local_commit": "", "remote_head": "", "remote_commit": "",
         "remote_commit_date": "", "default_branch": "", "commit_date": "", "tracking_ahead": 0,
         "tracking_behind": 0, "ahead_count": None,
+        "local_tag": "", "local_tag_distance": 0, "remote_tag": "", "tag_status": "",
         "size_bytes": folder_size_bytes(os.path.join(CUSTOM, name)),
     }
 
@@ -438,6 +560,15 @@ def check_git_node(name):
     item["local_commit"] = item["local_head"][:7]
     item["commit_date"] = parts[1].strip() if len(parts) > 1 else ""
 
+    # Local version tag: highest version tag reachable from HEAD, and the commits after it.
+    rc, out, _ = run_cmd(["git", "-C", path, "tag", "--merged", "HEAD"])
+    local_tag = best_semver_tag(out.splitlines() if rc == 0 else [])
+    item["local_tag"] = local_tag
+    if local_tag:
+        rc, out, _ = run_cmd(["git", "-C", path, "rev-list", "--count", f"{local_tag}..HEAD"])
+        if rc == 0 and out.strip().isdigit():
+            item["local_tag_distance"] = int(out.strip())
+
     rc, out, _ = run_cmd(["git", "-C", path, "config", "--get", "remote.origin.url"])
     remote = out.strip() if rc == 0 else ""
     if not remote:
@@ -449,7 +580,7 @@ def check_git_node(name):
         return item
 
     branch = item["branch"]
-    args = ["git", "-C", path, "ls-remote", "--symref", remote, "HEAD"]
+    args = ["git", "-C", path, "ls-remote", "--symref", remote, "HEAD", "refs/tags/*"]
     if branch:
         args.append(f"refs/heads/{branch}")
     rc, out, err = run_cmd(args, timeout=NETWORK_TIMEOUT, network=True)
@@ -476,6 +607,9 @@ def check_git_node(name):
 
     item["remote_head"] = target
     item["remote_commit"] = target[:7]
+    # Newest version tag on the remote, compared with the local version tag.
+    item["remote_tag"] = best_semver_tag(parse_ls_remote_tags(out))
+    item["tag_status"] = compare_tags(item["local_tag"], item["remote_tag"])
     # Remote commit date (fetch the branch only when the commit is not local).
     if target == item["local_head"]:
         item["remote_commit_date"] = item["commit_date"]
@@ -707,6 +841,288 @@ def review_context(name):
         "base_is_ancestor": base_is_ancestor,
         "fast_forward": base_is_ancestor,
         "local_commits_ahead": local_commits_ahead,
+    }
+
+
+# --------------------------------------------------------------------------
+# locally edited files (read-only, for the notes box)
+# --------------------------------------------------------------------------
+
+EDITED_FILE_LABEL = {
+    "M": "modified", "A": "added", "D": "deleted", "R": "renamed",
+    "C": "copied", "T": "type changed", "U": "unmerged", "?": "new file",
+}
+EDITED_FILES_LIMIT = 100
+REGISTRY_API = "https://api.comfy.org"
+REGISTRY_MAX_ZIP_BYTES = 40 * 1024 * 1024
+REGISTRY_MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
+REGISTRY_MAX_ZIP_FILES = 20000
+REGISTRY_DIFF_FILE_BYTES = 400000
+# Cache, tool and environment folders are generated, not edited by hand.
+SKIP_DIRS = {
+    ".git", ".github", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    ".ipynb_checkpoints", ".cache", "node_modules", ".tox", ".venv", "venv",
+}
+SKIP_FILES = {".tracking", ".DS_Store", "Thumbs.db", "desktop.ini"}
+
+
+class ArchiveTooLarge(ValueError):
+    """A download is bigger than the size limit."""
+
+
+class RegistryPackageError(ValueError):
+    """A pack archive is bad or over a limit."""
+
+
+def _node_folder(name):
+    """Return (folder path, error) for a node folder inside custom_nodes."""
+    global CUSTOM
+    name = str(name or "").strip()
+    if _bad_node_name(name):
+        return "", "Bad node name."
+    if not CUSTOM:
+        set_data_dir(load_config()["data_dir"])
+    custom = os.path.abspath(CUSTOM)
+    node_path = os.path.abspath(os.path.join(custom, name))
+    try:
+        inside = os.path.normcase(os.path.commonpath([custom, node_path])) == os.path.normcase(custom)
+    except ValueError:
+        inside = False
+    if not inside or os.path.normcase(node_path) == os.path.normcase(custom):
+        return "", "Node path is not under custom_nodes."
+    if not os.path.isdir(node_path):
+        return "", "Folder not found."
+    return node_path, ""
+
+
+def edited_files(name):
+    """Return exact git facts about files the user edited locally. Read-only.
+
+    A file counts as edited when it differs from the last commit (staged or
+    not) or when it is a new untracked file.
+    """
+    node_path, err = _node_folder(name)
+    if err:
+        return {"error": err}
+    if not os.path.isdir(os.path.join(node_path, ".git")):
+        return {"error": "This folder has no .git folder. Edited files can be listed only for git nodes."}
+    rc, branch, _ = run_cmd(["git", "-C", node_path, "rev-parse", "--abbrev-ref", "HEAD"])
+    branch = branch.strip() if rc == 0 else ""
+    rc, head, _ = run_cmd(["git", "-C", node_path, "rev-parse", "HEAD"])
+    head = head.strip() if rc == 0 else ""
+    if not head:
+        return {"error": "Cannot read the last git commit in this folder."}
+    rc, out, err = run_cmd([
+        "git", "-C", node_path, "-c", "core.quotePath=false",
+        "diff", "--name-status", "HEAD",
+    ])
+    if rc != 0:
+        return {"error": "git diff failed. " + clean_err(err)}
+    files = []
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) < 2 or not parts[0]:
+            continue
+        code = parts[0][0].upper()
+        if code in ("R", "C") and len(parts) >= 3:
+            files.append({"path": parts[2], "status": code, "old_path": parts[1]})
+        else:
+            files.append({"path": parts[1], "status": code})
+    rc, out, _ = run_cmd(["git", "-C", node_path, "ls-files", "--others", "--exclude-standard"])
+    if rc == 0:
+        for path in (x.strip() for x in out.splitlines()):
+            if path and not _skip_compare_path(path.replace("\\", "/")):
+                files.append({"path": path, "status": "?"})
+    files.sort(key=lambda f: (f["status"] == "?", f["path"].lower()))
+    total = len(files)
+    files = files[:EDITED_FILES_LIMIT]
+    for f in files:
+        f["label"] = EDITED_FILE_LABEL.get(f["status"], "modified")
+    rc, diff_out, _ = run_cmd(["git", "-C", node_path, "diff", "HEAD"])
+    local_diff = diff_out if rc == 0 else ""
+    diff_truncated = len(local_diff) > REVIEW_LOCAL_DIFF_LIMIT
+    if diff_truncated:
+        local_diff = local_diff[:REVIEW_LOCAL_DIFF_LIMIT] + "\n... (truncated)"
+    return {
+        "name": name, "branch": branch, "local_head": head,
+        "files": files, "total": total, "truncated": total > EDITED_FILES_LIMIT,
+        "diff": local_diff, "diff_truncated": diff_truncated,
+        "header": "Edited files (based on git, not committed):",
+    }
+
+
+def _registry_get(url, max_bytes, timeout=NETWORK_TIMEOUT):
+    req = Request(url, headers={"User-Agent": "comfyui-node-update-dashboard"})
+    with urlopen(req, timeout=timeout) as res:
+        data = res.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ArchiveTooLarge("Response is too large.")
+    return data
+
+
+def fetch_registry_package(pack_id, version):
+    """Return (zip_bytes, error) for one exact Comfy Registry pack version."""
+    meta_url = (f"{REGISTRY_API}/nodes/{quote(str(pack_id), safe='')}"
+                f"/versions/{quote(str(version), safe='')}")
+    try:
+        meta = json.loads(_registry_get(meta_url, 1024 * 1024).decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "code", None) == 404:
+            return None, f"Version {version} of pack {pack_id} is not in the Comfy Registry."
+        return None, f"Could not read the Comfy Registry: {exc}"
+    url = str((meta or {}).get("downloadUrl") or "")
+    if not url:
+        return None, f"The Comfy Registry has no download for pack {pack_id} version {version}."
+    if urlsplit(url).scheme not in ("http", "https"):
+        return None, f"The Comfy Registry has no valid download for pack {pack_id} version {version}."
+    try:
+        return _registry_get(url, REGISTRY_MAX_ZIP_BYTES, timeout=60), ""
+    except ArchiveTooLarge:
+        return None, "The pack archive is too large to compare (over 40 MB)."
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Could not download the pack files: {exc}"
+
+
+def _skip_compare_path(rel):
+    """True for paths that are never hand edits: caches, tools and dotfiles."""
+    parts = rel.split("/")
+    if not rel or any(p in SKIP_DIRS for p in parts):
+        return True
+    name = parts[-1]
+    return name in SKIP_FILES or name.endswith((".pyc", ".pyo"))
+
+
+def _zip_members(blob):
+    """Return (sha256 map, small text bytes map) for a pack zip.
+
+    Raise RegistryPackageError when the archive is bad or over a limit.
+    Files are read in memory only; nothing is unpacked to disk.
+    """
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(blob))
+    except zipfile.BadZipFile as exc:
+        raise RegistryPackageError("The file is not a zip archive.") from exc
+    with zf:
+        entries = [i for i in zf.infolist() if not i.is_dir()]
+        if len(entries) > REGISTRY_MAX_ZIP_FILES:
+            raise RegistryPackageError("The archive has too many files (over 20,000).")
+        if sum(i.file_size for i in entries) > REGISTRY_MAX_UNZIPPED_BYTES:
+            raise RegistryPackageError("Unpacked size is over 200 MB.")
+        names = []
+        for info in entries:
+            rel = info.filename.replace("\\", "/")
+            while rel.startswith("./"):
+                rel = rel[2:]
+            names.append(rel)
+        # Strip one shared top folder, for example "repo-1.0.0/".
+        roots = {n.split("/", 1)[0] for n in names if "/" in n}
+        if names and all("/" in n for n in names) and len(roots) == 1:
+            prefix = roots.pop() + "/"
+            names = [n[len(prefix):] for n in names]
+        hashes, texts, total = {}, {}, 0
+        for info, rel in zip(entries, names):
+            parts = rel.split("/")
+            if (not rel or rel.startswith("/") or ".." in parts or ":" in parts[0]
+                    or rel in hashes or _skip_compare_path(rel)):
+                continue
+            keep = info.file_size <= REGISTRY_DIFF_FILE_BYTES
+            buf = bytearray()
+            digest = hashlib.sha256()
+            with zf.open(info) as src:
+                for chunk in iter(lambda: src.read(65536), b""):
+                    total += len(chunk)
+                    if total > REGISTRY_MAX_UNZIPPED_BYTES:
+                        raise RegistryPackageError("Unpacked size is over 200 MB.")
+                    digest.update(chunk)
+                    if keep:
+                        buf.extend(chunk)
+            hashes[rel] = digest.hexdigest()
+            if keep:
+                texts[rel] = bytes(buf)
+        return hashes, texts
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def registry_edited_files(name, pack_id, version):
+    """Compare a non-git folder with the exact Comfy Registry pack version."""
+    node_path, err = _node_folder(name)
+    if err:
+        return {"error": err}
+    blob, err = fetch_registry_package(pack_id, version)
+    if err:
+        return {"error": err}
+    try:
+        pkg_hash, pkg_texts = _zip_members(blob)
+    except RegistryPackageError as exc:
+        return {"error": f"Cannot read the pack archive: {exc}"}
+    local = {}
+    for dirpath, dirnames, filenames in os.walk(node_path):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fname in filenames:
+            full = os.path.join(dirpath, fname)
+            rel = os.path.relpath(full, node_path).replace("\\", "/")
+            if _skip_compare_path(rel):
+                continue
+            try:
+                local[rel] = _sha256_file(full)
+            except OSError:
+                continue
+    modified = sorted(p for p in set(pkg_hash) & set(local) if pkg_hash[p] != local[p])
+    deleted = sorted(set(pkg_hash) - set(local))
+    added = sorted(set(local) - set(pkg_hash))
+    files = [{"path": p, "status": "M", "label": "modified"} for p in modified]
+    files += [{"path": p, "status": "D", "label": "deleted"} for p in deleted]
+    files += [{"path": p, "status": "?", "label": "new file"} for p in added]
+    total = len(files)
+    files = files[:EDITED_FILES_LIMIT]
+    # Text diff of modified files, for the optional AI descriptions.
+    limit = REVIEW_LOCAL_DIFF_LIMIT
+    diff_parts = []
+    used = 0
+    diff_truncated = False
+    for p in modified:
+        if used >= limit:
+            diff_truncated = True
+            break
+        old = pkg_texts.get(p)
+        if old is None or b"\x00" in old[:4096]:
+            continue
+        try:
+            with open(os.path.join(node_path, p), "rb") as f:
+                new = f.read(REGISTRY_DIFF_FILE_BYTES)
+        except OSError:
+            continue
+        if b"\x00" in new[:4096]:
+            continue
+        part = "\n".join(difflib.unified_diff(
+            old.decode("utf-8", "replace").splitlines(),
+            new.decode("utf-8", "replace").splitlines(),
+            fromfile="package/" + p, tofile="local/" + p, lineterm="", n=2,
+        ))
+        if not part:
+            continue
+        room = limit - used
+        if len(part) > room:
+            part = part[:max(0, room - 20)].rstrip() + "\n... (truncated)"
+            diff_truncated = True
+        diff_parts.append(part)
+        used += len(part) + 1
+        if diff_truncated:
+            break
+    return {
+        "name": name, "pack_id": pack_id, "version": version,
+        "files": files, "total": total, "truncated": total > EDITED_FILES_LIMIT,
+        "diff": "\n".join(diff_parts), "diff_truncated": diff_truncated,
+        "header": f"Edited files (based on Comfy Registry pack {pack_id} version {version}):",
+        "empty_text": ("No edited files found. All files match the Comfy Registry pack "
+                       f"{pack_id} version {version}."),
     }
 
 

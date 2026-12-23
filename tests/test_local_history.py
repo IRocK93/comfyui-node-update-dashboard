@@ -53,7 +53,7 @@ class LocalCleanTests(unittest.TestCase):
             "GoodNode": "  custom fix applied  ",
             "": "x",
             "../bad": "x",
-            "LongNode": "x" * 900,
+            "LongNode": "x" * (checker.LOCAL_NOTE_MAX + 400),
             "Off": "",
         })
         self.assertEqual(out["GoodNode"], "custom fix applied")
@@ -106,15 +106,53 @@ class LocalCleanTests(unittest.TestCase):
             self.assertEqual(result["manual"]["counts"]["total"], 2)
 
     def test_local_payload_roundtrip(self):
-        cfg = {
-            "notes": {"A": "note"},
-            "ignored": ["B"],
-            "pins": {"A": {"commit": "abc", "version": "", "at": ""}},
-        }
-        payload = server.local_payload(cfg)
-        self.assertEqual(payload["notes"], {"A": "note"})
-        self.assertEqual(payload["ignored"], ["B"])
-        self.assertEqual(payload["pins"]["A"]["commit"], "abc")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.notes_paths(tmp):
+                checker.save_local_config({
+                    "notes": {"A": "note"},
+                    "ignored": ["B"],
+                    "pins": {"A": {"commit": "abc", "version": ""}},
+                })
+                with open(checker.CONFIG, encoding="utf-8") as f:
+                    saved_cfg = json.load(f)
+                self.assertNotIn("notes", saved_cfg)
+                self.assertEqual(saved_cfg["ignored"], ["B"])
+                with open(checker.NOTES, encoding="utf-8") as f:
+                    saved_notes = json.load(f)
+                self.assertEqual(saved_notes["version"], 1)
+                self.assertEqual(saved_notes["notes"], {"A": "note"})
+                payload = server.local_payload(checker.load_config())
+                self.assertEqual(payload["notes"], {"A": "note"})
+                self.assertEqual(payload["ignored"], ["B"])
+                self.assertEqual(payload["pins"]["A"]["commit"], "abc")
+
+    def test_notes_move_out_of_old_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.notes_paths(tmp):
+                with open(checker.CONFIG, "w", encoding="utf-8") as f:
+                    json.dump({"data_dir": "", "notes": {"Old": "keep me"}, "ignored": ["X"]}, f)
+                self.assertEqual(checker.load_notes(), {"Old": "keep me"})
+                self.assertTrue(os.path.isfile(checker.NOTES))
+                self.assertEqual(checker.load_notes(), {"Old": "keep me"})
+                with open(checker.CONFIG, encoding="utf-8") as f:
+                    cfg = json.load(f)
+                self.assertNotIn("notes", cfg)
+                self.assertEqual(cfg["ignored"], ["X"])
+
+    @staticmethod
+    def notes_paths(tmp):
+        class Paths:
+            def __enter__(self_inner):
+                self_inner.saved = (checker.CONFIG, checker.NOTES_DIR, checker.NOTES)
+                checker.CONFIG = os.path.join(tmp, "config.json")
+                checker.NOTES_DIR = os.path.join(tmp, "data", "notes")
+                checker.NOTES = os.path.join(checker.NOTES_DIR, "notes.json")
+                self_inner.tmp = tmp
+                return self_inner
+
+            def __exit__(self_inner, *exc):
+                checker.CONFIG, checker.NOTES_DIR, checker.NOTES = self_inner.saved
+        return Paths()
 
 
 class QuietHandler(server.Handler):
@@ -129,6 +167,11 @@ class LocalApiTests(unittest.TestCase):
         self.orig_config = checker.CONFIG
         checker.CONFIG = os.path.join(self.tmp.name, "config.json")
         self.addCleanup(setattr, checker, "CONFIG", self.orig_config)
+        self.orig_notes = (checker.NOTES_DIR, checker.NOTES)
+        checker.NOTES_DIR = os.path.join(self.tmp.name, "data", "notes")
+        checker.NOTES = os.path.join(checker.NOTES_DIR, "notes.json")
+        self.addCleanup(lambda: setattr(checker, "NOTES_DIR", self.orig_notes[0]))
+        self.addCleanup(lambda: setattr(checker, "NOTES", self.orig_notes[1]))
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)

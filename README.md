@@ -45,7 +45,9 @@ What you get:
 - Python 3.11 or newer (uses `tomllib` from the standard library).
   The ComfyUI venv Python 3.12 is known to work.
 - `git` on `PATH`.
-- Network access to the git remotes (GitHub) for git checks.
+- Network access to the git remotes (GitHub) for git checks. The edited-file
+  list for ComfyUI Manager folders also uses `api.comfy.org` and
+  `cdn.comfy.org` (only when you click its button).
 - A browser to view the dashboard.
 
 No third-party Python packages are needed. The HTML, CSS and JavaScript are
@@ -97,7 +99,7 @@ Check or edit the values, then click **Save**. The values are saved to
 | Setting | Default | How to change |
 | --- | --- | --- |
 | ComfyUI data folder | `Documents/ComfyUI` under your home folder | Dashboard **Settings**, or `data_dir` in `config.json`. The environment variable `COMFYUI_DATA_DIR`, when set, overrides both |
-| ComfyUI port | `8188` | Dashboard **Settings**, or `comfyui_port` in `config.json`. Used by the **Install in ComfyUI** tile (it opens `http://127.0.0.1:<port>`) |
+| ComfyUI port | `8188` | Dashboard **Settings**, or `comfyui_port` in `config.json`. Checked by **Auto-detect** and **Validate port** |
 | Dashboard (server) port | `8765` | Dashboard **Settings**, or `port` in `config.json`. A new port works after a server restart. `--port` still overrides it for one run |
 | Checker output file | `<project>/data/latest.json` | `LATEST` in `checker.py` |
 | Server host | `127.0.0.1` | `--host` (not recommended to expose) |
@@ -125,7 +127,7 @@ node-updates/
 ├─ LICENSE              MIT license
 ├─ checker.py           Scan, git checks, ComfyUI Manager matching, writes data/latest.json
 ├─ server.py            Local HTTP server, background refresh runner, settings API
-├─ config.json          Saved settings, local notes, ignore list and pins (created by the app; optional)
+├─ config.json          Saved settings, ignore list and pins (created by the app; optional)
 ├─ start-dashboard.bat  Windows launcher: starts the server and opens the page
 ├─ static/
 │  ├─ index.html        Dashboard page
@@ -134,11 +136,15 @@ node-updates/
 ├─ tests/
 │  ├─ test_review_rules.py  Stdlib tests for review and safety rules
 │  ├─ test_local_history.py Stdlib tests for notes, ignore/pin lists, history and local API
+│  ├─ test_edited_files.py  Stdlib tests for the edited-file list and registry archive limits
+│  ├─ test_git_tags.py      Stdlib tests for version tag comparison
 │  ├─ test_local_ui.py      Runs the Node UI logic tests from unittest
 │  └─ test_local_ui.mjs     Node tests for ignore/pin saving and manual pin status
 └─ data/
    ├─ latest.json       Latest check result (generated; safe to delete)
-   └─ history.json      Short check history, last 60 checks (generated; safe to delete)
+   ├─ history.json      Short check history, last 60 checks (generated; safe to delete)
+   └─ notes/
+      └─ notes.json    Local notes for folders (generated; safe to delete)
 ```
 
 The project has no build step. Edit a file, then restart the server if you
@@ -176,12 +182,16 @@ For each `git` folder, the checker runs these read-only commands:
    and whether tracked files have uncommitted changes (`dirty`).
 2. `git -C <folder> show -s --format=%H%n%cI HEAD`
    gives the full local commit hash and the last local commit date.
-3. `git -C <folder> config --get remote.origin.url` gives the remote URL
+3. `git -C <folder> tag --merged HEAD` lists the local tags in the history of
+   HEAD. The highest version tag is `local_tag`. Then
+   `git -C <folder> rev-list --count <tag>..HEAD` gives `local_tag_distance`
+   (commits after that tag).
+4. `git -C <folder> config --get remote.origin.url` gives the remote URL
    (falls back to `git remote get-url origin`).
-4. `git -C <folder> ls-remote --symref <remote> HEAD refs/heads/<branch>`
-   gives the remote HEAD, the remote default branch, and the hash of the
-   branch with the local name. This is the only network call.
-5. `git -C <folder> merge-base --is-ancestor <remote-hash> <local-head>`
+5. `git -C <folder> ls-remote --symref <remote> HEAD refs/tags/* refs/heads/<branch>`
+   gives the remote HEAD, the remote default branch, the remote tags, and
+   the hash of the branch with the local name. This is the only network call.
+6. `git -C <folder> merge-base --is-ancestor <remote-hash> <local-head>`
    (and `rev-list --count <remote-hash>..HEAD` for the ahead count) when the
    hashes differ.
 
@@ -194,6 +204,15 @@ Status values:
 | `local-ahead` | Remote target hash is an ancestor of local HEAD. `ahead_count` shows local-only commits when known. |
 | `error` | A git command failed or timed out. `error` has the cleaned message. |
 | `no-remote` | The git folder has no origin remote. |
+
+**Version tags:** a version tag is a tag like `v1.2.3` or `1.2.3` (also
+`v1.2`). Tags with a suffix such as `v1.2.3-beta` are ignored. `remote_tag`
+is the highest version tag on the remote. `tag_status` is `behind` when the
+local tag is lower, `ahead` when it is higher, `same` when equal, and empty
+when either tag is missing. A `behind` tag does not change the commit status
+(it can show `up-to-date` on an old branch). The UI shows a **tag behind**
+badge, a **Tag behind** chip, and hints when the local branch is not the
+remote default branch or HEAD is detached.
 
 Edge cases and notes:
 
@@ -323,6 +342,10 @@ The checker writes one JSON file with this shape (some fields omitted here):
         "tracking_ahead": 0,
         "tracking_behind": 0,
         "ahead_count": null,
+        "local_tag": "v0.9.0",
+        "local_tag_distance": 0,
+        "remote_tag": "v1.0.0",
+        "tag_status": "behind",
         "note": "Branch 'master' is not on the remote (remote default: main). Compared with the remote HEAD.",
         "error": "",
         "registry": {
@@ -419,11 +442,12 @@ The server is a standard `ThreadingHTTPServer`. All responses are
 | `GET` | `/api/settings/detect` | Auto-detect (read-only): `settings`, valid ComfyUI folders found (`candidates`), the best `data_dir`, and the first ComfyUI port that answers (0 if none) |
 | `POST` | `/api/settings` | Save `{data_dir, port, comfyui_port}` to `config.json`. Validates the folder (`custom_nodes` must exist) and the ports. Returns `400` with `error` on a bad value; else `{saved, data_changed, restart_required, settings}` |
 | `POST` | `/api/settings/validate` | Light validation of a folder path: returns whether `custom_nodes` exists and whether the ComfyUI Manager cache is present. Does not start a full check |
-| `GET` | `/api/local` | Local-only data from `config.json`: `notes` (folder -> short note), `ignored` (folder names) and `pins` (folder -> `{commit, version}`). Not part of `data/latest.json` or Export JSON |
-| `POST` | `/api/local` | Save any of `{notes, ignored, pins}` to `config.json`. Returns the saved local data |
+| `GET` | `/api/local` | Local-only data: `notes` (folder -> short note) from `data/notes/notes.json`, and `ignored` (folder names) and `pins` (folder -> `{commit, version}`) from `config.json`. Not part of `data/latest.json` or Export JSON |
+| `POST` | `/api/local` | Save any of `{notes, ignored, pins}`. Notes go to `data/notes/notes.json`; ignore list and pins go to `config.json`. Returns the saved local data |
 | `GET` | `/api/history` | Summary of `data/history.json`: `total_runs`, `nodes` (waiting time and error count per git node), `manual` (waiting time and version state per manual folder), `updated` (git nodes and manual folders that moved to a newer version), `manual_changes` (ComfyUI Manager match and version state changes for manual folders) and `runs` (newest 10 checks). Not part of Export JSON |
 | `POST` | `/api/ai/review` | Review one node update with the configured AI model. Body: `{"name": "<node>"}`. Returns the checked review, the raw reply, the git context, `facts` (system facts for the UI), `parsed_ok`, and `model_input.messages` (the exact system and user messages sent to the model) |
 | `POST` | `/api/ai/chat` | Send chat messages through the backend. Body: `{"messages": [...], "node": "<optional node>"}` |
+| `POST` | `/api/ai/edited-files` | List files the user edited locally in one node and build a note text. Body: `{"name": "<node>"}`. Git nodes are compared with git (`git diff --name-status HEAD` and `git ls-files --others --exclude-standard`). Matched non-git folders are compared by SHA-256 with the exact installed pack version from the Comfy Registry. The AI only writes a short description for each changed file, when AI is on. Returns `note`, `files`, `total`, `truncated`, `ai_used` and `warning` |
 | `POST` | `/api/safety/start` | Start a basic safety scan for one node. Returns `{"job": "<id>"}` |
 | `GET` | `/api/safety/status?job=<id>` | Safety scan progress, result, system `facts`, and AI feedback |
 | `POST` | `/api/safety/cancel` | Ask a running safety scan to stop. Body: `{"job": "<id>"}` |
@@ -461,13 +485,13 @@ leaves the previous `data/latest.json` in place and reports `error`.
   nodes** ring (update, up to date, local ahead, failed, no remote),
   **ComfyUI Manager** ring and **Manual folders** ring (by version state and
   match), plus a **Needs attention** strip (failed checks, local changes,
-  unknown version, check versions, pinned, ignored). Ring segments redraw
+  tag behind, unknown version, check versions, pinned, ignored). Ring segments redraw
   and glow on mouse hover. Ignored folders are not counted.
 - Each panel heading has a round **?** button that explains the table, the
   columns and the action tiles.
 - Open rows show **action tiles** with an icon instead of a long text block:
-  GitHub icon = open the repository, ComfyUI icon = do the step in ComfyUI
-  Manager, copy icon = copy the terminal command, box icon = copy the pack
+  GitHub icon = open the repository, copy icon = copy the terminal command,
+  box icon = copy the pack
   id, AI icon = **Ask AI about this update**, warning icon = **Safety scan**,
   shield icon = **Safety tools** (run pip-audit and bandit checks). Evidence
   is folded under **Why it matches** (`<details>`).
@@ -475,10 +499,12 @@ leaves the previous `data/latest.json` in place and reports `error`.
   installs and manual folders) with source, status, local version or commit,
   latest version and pack. Search and chips (source, Newer version) filter
   the list. Click a row to open it in its own tab.
-- **Git nodes** tab: search, status chips (including **ComfyUI Manager** when
-  any git node matches), sort (updates first, name, recent local commit),
-  expandable rows with commits, branch note, dirty warning, error text, and
-  a copy button for `git -C "<folder>" pull --ff-only`. A git node that also
+- **Git nodes** tab: search, status chips (including **ComfyUI Manager**
+  when any git node matches, and **Tag behind** when a local version tag is
+  older than the newest remote tag), sort (updates first, name, recent local
+  commit), expandable rows with commits, branch note, dirty warning, error
+  text, local and remote version tags, and a copy button for
+  `git -C "<folder>" pull --ff-only`. A git node that also
   matches a pack in ComfyUI Manager gets a **ComfyUI Manager** badge and a
   detail block with the pack id, latest version and evidence.
 - **ComfyUI Manager** and **Manual** tabs: both list non-git folders with the
@@ -487,7 +513,7 @@ leaves the previous `data/latest.json` in place and reports `error`.
   Manager label, steps to move a matched folder under Manager control, and a
   copy button for the pack id.
 - **Help** button: opens a window that explains the purpose, the steps to use the page, and every component on the screen. Close it with the ✕ button, the Esc key, or a click outside the window.
-- **Settings** button: opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. **Auto-detect** fills the values it finds; you can confirm or edit them before **Save**. A folder change starts a new check. A port change needs a server restart. The ComfyUI port makes the ComfyUI action tiles open ComfyUI in the browser.
+- **Settings** button: opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. **Auto-detect** fills the values it finds; you can confirm or edit them before **Save**. A folder change starts a new check. A port change needs a server restart. The ComfyUI port is checked by **Auto-detect** and **Validate port**.
 - **Refresh checks** with progress bar and button lock while running.
 - **Difference-only refresh**: after each refresh, a **Changed** chip appears in
   both Git and Manual tabs when items changed status, ComfyUI Manager match,
@@ -502,16 +528,36 @@ leaves the previous `data/latest.json` in place and reports `error`.
   verify it (compare the folder's `pyproject.toml` project name and repository
   URL with the ComfyUI Manager pack).
 - **Notes, ignore and pin (local only):** each open row has a short note box,
-  **Pin** and **Ignore** tiles. A note shows a **note** badge on the row. An
+  **Pin** and **Ignore** tiles. On git rows and matched ComfyUI Manager
+  folders the note box has **List edited files with AI**. For git rows the
+  server reads the exact local git changes (tracked files that differ from
+  the last commit, plus untracked new files). For ComfyUI Manager folders (and
+  matched manual folders) it downloads the exact installed pack version from
+  the Comfy Registry and compares file hashes: modified, deleted and new
+  files. The AI assistant adds a short description for each changed file
+  based on the diff. The file list and status come from those facts only; AI
+  text for other files is dropped. The list goes into the note box, and you
+  click **Save note** to keep it. Notes can be up to 2,000 characters.
+  Folders with no git folder and no matched pack version show a hint instead
+  of the button. A note shows a **note** badge on the row. An
   ignored folder is hidden from the lists; the **Ignored** chip shows ignored
   folders so you can bring them back. A pin mutes the update alert while the
   folder stays at the same local commit (git) or local version (manual); the
   **Pinned** chip lists all pins so you can remove them, and turns amber when
   it has pins. A pinned row shows **Pinned** in the status column, for git
   nodes and manual folders. A pin stops when the folder version changes. All
-  of these are saved in `config.json` on this computer and are not part of
-  Export JSON. A pending toggle save finishes before **Refresh checks** starts,
-  and the page reloads the saved local data when the check finishes.
+  of these are local only and are not part of Export JSON. Notes are saved in
+  `data/notes/notes.json` (one JSON object, `{"version": 1, "notes": {name: text}}`).
+  The ignore list and pins are saved in `config.json`. Notes stay out of
+  `config.json` so that file stays small. A pending toggle save finishes
+  before **Refresh checks** starts, and the page reloads the saved local data
+  when the check finishes.
+- **Notes storage:** one JSON file holds all notes. With 450 nodes and 2,000
+  characters each, the file is at most about 900 KB; a normal file is much
+  smaller. The server reads it on each `/api/local` request, and the page needs
+  all notes at once for row badges. A JSON file is fast enough, so there is no
+  database and no one-file-per-node folder. When the file is missing, notes
+  saved in older `config.json` files move to `data/notes/notes.json` once.
 - **History** tab: a check adds a small record to `data/history.json` only
   when a git node status or a manual folder version changes. The first check
   is always saved. The newest 60 records are kept. It covers git nodes and
@@ -630,6 +676,35 @@ reaches the browser.
     not valid JSON, the UI shows the raw reply and the system facts.
   - **Token limit.** The default `max_tokens` is 4096, enough for the longer
     JSON reply with evidence and limits.
+- **Edited-file list in a note**: the **List edited files with AI** button in
+  the note box sends the edited file list (path and status) and a local diff
+  of changed text files (cut at 4,000 characters) to the model. The server
+  builds the note text from the facts: `- <path> (<status>)` lines in a fixed
+  order. The AI reply may only add one short description per existing file.
+  Server checks drop descriptions for paths that are not in the list and
+  descriptions that name other files. If the AI call fails or the reply is not
+  valid JSON, the note still gets the file list and the UI shows a warning.
+  New files get the status "new file" only, with no diff sent.
+  - **Git nodes:** the facts come from `git diff --name-status HEAD` and
+    `git ls-files --others --exclude-standard`.
+  - **ComfyUI Manager folders (and matched manual folders):** the server asks
+    `https://api.comfy.org/nodes/<pack>/versions/<version>` for the installed
+    version, downloads its zip (limit 40 MB zip, 200 MB unpacked, 20,000
+    files), and compares SHA-256 hashes of every file with the local folder.
+    Files that differ are `modified`, files in the pack but not on disk are
+    `deleted`, and files on disk but not in the pack are `new file`. A
+    unified diff of modified text files (up to 400 KB each) is built for the
+    AI descriptions. The archive is read in memory; nothing is unpacked. Zip
+    entries with `..` or an absolute path are ignored. If the version is not
+    in the Comfy Registry or the download fails, the UI shows the error and
+    no list.
+  - **Skipped paths (both routes):** `.git`, `.github`, `__pycache__`,
+    `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.ipynb_checkpoints`,
+    `.cache`, `node_modules`, `.tox`, `.venv`, `venv`, `*.pyc`, `*.pyo`,
+    `.tracking`, `.DS_Store`, `Thumbs.db` and `desktop.ini`. These folders are
+    generated by tools, so they are not hand edits. Files the pack tool did
+    not include (dotfiles, for example) still show as `new file`.
+  - The AI is called only when the diff has changes and AI is on.
 - **Safety scan**: a basic text-pattern scan of Python files plus an OSV.dev
   check of `requirements.txt`. The scan reports the matched code line and
   whether the scan was complete (time limit, 20-finding cap, 10-package cap,

@@ -40,6 +40,7 @@ const GIT_FILTERS = [
   ['no-remote', 'No remote'],
   ['registry', 'ComfyUI Manager'],
   ['dirty', 'Dirty'],
+  ['tag-behind', 'Tag behind'],
   ['pinned', 'Pinned'],
   ['ignored', 'Ignored'],
 ];
@@ -53,6 +54,7 @@ const GIT_CHIP_HELP = {
   'no-remote': 'No origin remote is configured.',
   registry: 'The folder also matches a pack in ComfyUI Manager.',
   dirty: 'The folder has uncommitted changes in tracked files.',
+  'tag-behind': 'The newest version tag on the remote is higher than your local version tag. This can happen when your branch is old or detached.',
   pinned: 'Nodes that you pinned to a version. Update alerts are muted while the node stays at that version.',
   ignored: 'Nodes that you hid from the lists. They are still checked. Use this chip to see them and show them again.',
 };
@@ -201,6 +203,7 @@ const INFO = {
     body: '<p>Small notes that overlap the rings.</p><ul>' +
       helpLegend('Failed checks', SEG_COLOR.error, 'git nodes whose remote check failed.') +
       helpLegend('Local changes', SEG_COLOR.updates, 'git nodes with uncommitted changes.') +
+      helpLegend('Tag behind', SEG_COLOR.updates, 'git nodes whose local version tag is older than the newest version tag on the remote.') +
       helpLegend('Unknown version', SEG_COLOR.unknown, 'ComfyUI Manager installs or manual folders whose local version cannot be read.') +
       helpLegend('Check versions', SEG_COLOR.review, 'matches that need a look by hand.') +
       helpLegend('Pinned', SEG_COLOR.pinned, 'nodes you pinned.') +
@@ -215,17 +218,17 @@ const INFO = {
   'panel-git': {
     title: 'Git-based custom nodes',
     sub: 'Git nodes panel',
-    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = update in ComfyUI Manager, <strong>Copy icon</strong> = copy the git command.</p>',
+    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote. This compares commits in your branch with the remote branch head.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Version tags</strong>: your local version tag and the newest version tag on the remote (for example <code>v1.2.3</code>). Open a row to see them. Tags with a suffix like <code>-beta</code> are ignored.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>tag behind</strong> = your local tag is older than the newest remote tag; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>Copy icon</strong> = copy the git command.</p>',
   },
   'panel-manager': {
     title: 'ComfyUI Manager installs',
     sub: 'ComfyUI Manager panel',
-    body: '<p>Each row is one folder that ComfyUI Manager installed by ComfyUI Manager (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = open ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+    body: '<p>Each row is one folder that ComfyUI Manager installed by ComfyUI Manager (a <code>.tracking</code> file, no <code>.git</code>). It is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>Box icon</strong> = copy the pack id.</p>',
   },
   'panel-manual': {
     title: 'Manual folders',
     sub: 'Manual folders panel',
-    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>ComfyUI icon</strong> = install in ComfyUI Manager, <strong>Box icon</strong> = copy the pack id.</p>',
+    body: '<p>Each row is one folder with no <code>.git</code> folder and no <code>.tracking</code> file. ComfyUI Manager cannot update these. Each row is compared with the pack list that ComfyUI Manager keeps.</p><ul><li><strong>Match</strong>: pack match, possible match, or no match.</li><li><strong>Pack</strong>: name, id and latest version in ComfyUI Manager.</li><li><strong>Version</strong>: how your local version compares with the latest version in ComfyUI Manager.</li><li><strong>Evidence</strong>: the first reason for the match.</li></ul><p>Click a row to open it. The action tiles show what to do: <strong>GitHub icon</strong> = open the repository, <strong>Box icon</strong> = copy the pack id.</p>',
   },
   'panel-history': {
     title: 'Check history',
@@ -240,7 +243,7 @@ const INFO = {
   'ai-assistant': {
     title: 'AI assistant',
     sub: 'Optional feature',
-    body: '<p>Uses your configured OpenAI-compatible endpoint to review a node update or answer questions.</p><p><strong>What is sent to the model:</strong></p><ul><li>For a node review: the node name, folder path, branch, commit hashes, remote URL, commit list, changed file list, the update diff (cut at file boundaries at about 8,000 characters), local uncommitted and untracked files, the local diff, and the system facts. The review result shows the exact system and user messages that were sent to the model.</li><li>For chat with a node selected: the same update context above.</li><li>For general chat: the ComfyUI folder paths and the dashboard version, plus your messages.</li></ul><p><strong>How the result is checked:</strong> the server shows <strong>System facts (from git)</strong> from the git data. It checks the recommendation against the facts: local file overlap, a branch that is not fast-forward, a cut diff, or a false local-change claim moves the recommendation to <strong>review</strong>. Evidence that cites unknown files is removed. System checks are listed under the AI text.</p><p><strong>Important:</strong> The model runs on the endpoint you choose. With an online endpoint, this data leaves your computer. The API key is stored only in config.json on this computer. No files are changed by the review.</p>',
+    body: '<p>Uses your configured OpenAI-compatible endpoint to review a node update or answer questions.</p><p><strong>What is sent to the model:</strong></p><ul><li>For a node review: the node name, folder path, branch, commit hashes, remote URL, commit list, changed file list, the update diff (cut at file boundaries at about 8,000 characters), local uncommitted and untracked files, the local diff, and the system facts. The review result shows the exact system and user messages that were sent to the model.</li><li>For the edited-file list in a note: the node name, the edited files with their status (from git, or from the Comfy Registry pack archive for ComfyUI Manager folders), and the local diff of changed files (cut at 4,000 characters).</li><li>For chat with a node selected: the same update context above.</li><li>For general chat: the ComfyUI folder paths and the dashboard version, plus your messages.</li></ul><p><strong>How the result is checked:</strong> for the edited-file list, the file list always comes from git or from the exact Comfy Registry pack archive. The AI only writes a short description for each file. Descriptions that name other files are removed. The server shows <strong>System facts (from git)</strong> from the git data. It checks the recommendation against the facts: local file overlap, a branch that is not fast-forward, a cut diff, or a false local-change claim moves the recommendation to <strong>review</strong>. Evidence that cites unknown files is removed. System checks are listed under the AI text.</p><p><strong>Important:</strong> The model runs on the endpoint you choose. With an online endpoint, this data leaves your computer. The API key is stored only in config.json on this computer. No files are changed by the review.</p>',
   },
 };
 
@@ -289,12 +292,6 @@ const state = {
   local: { notes: {}, ignored: [], pins: {} },
   history: null,
 };
-
-const comfyUrl = () => (
-  state.settings && state.settings.comfyui_port
-    ? `http://127.0.0.1:${state.settings.comfyui_port}`
-    : ''
-);
 
 function fmtTime(value) {
   if (!value) return '–';
@@ -384,7 +381,7 @@ async function startRefresh() {
   btn.textContent = 'Checking…';
   showServerError('');
   try {
-    // Let a pending ignore/pin/note save reach config.json first.
+    // Let a pending ignore/pin/note save reach the server first.
     await localSaveChain;
     const s = await api('/api/refresh', { method: 'POST' });
     updateProgress(s);
@@ -589,7 +586,7 @@ function manualEffective(it) {
 }
 
 function gitSummary() {
-  const out = { counts: {}, ignored: 0, pinned: 0, dirty: 0, total: 0, registry: 0 };
+  const out = { counts: {}, ignored: 0, pinned: 0, dirty: 0, total: 0, registry: 0, tagBehind: 0 };
   for (const key of Object.keys(GIT_STATUS)) out.counts[key] = 0;
   const items = state.data ? state.data.git.items : [];
   for (const it of items) {
@@ -598,6 +595,7 @@ function gitSummary() {
     out.counts[eff] = (out.counts[eff] || 0) + 1;
     if (pinActive(it.name, it, 'git')) out.pinned++;
     if (it.dirty) out.dirty++;
+    if (it.tag_status === 'behind') out.tagBehind++;
     if (it.registry) out.registry++;
     out.total++;
   }
@@ -634,10 +632,16 @@ function manualSummary(group) {
   }
   return out;
 }
-const NOTE_MAX = 500;
+const NOTE_MAX = 2000;
 
 function noteBlock(name) {
   const note = noteFor(name);
+  const node = findNode(name);
+  const it = node && node.it;
+  const canList = !!it && (node.kind === 'git' || (it.matched && it.pack && it.pack.id && it.local && it.local.version));
+  const aiBtn = canList
+    ? `<button type="button" class="btn small" data-action="edited-files:${esc(name)}" title="List the files you edited locally and put the list in this note box. Uses git for git nodes, or the Comfy Registry pack files for ComfyUI Manager folders. The AI assistant adds short descriptions when the diff shows changes. Check it, then click Save note.">List edited files with AI</button>`
+    : '<span class="note-status">The edited-file list needs a git folder or a ComfyUI Manager pack match.</span>';
   return `
     <div class="note-block">
       <label class="note-label">Your note for this folder
@@ -645,7 +649,8 @@ function noteBlock(name) {
       </label>
       <div class="note-actions">
         <button type="button" class="btn small" data-action="save-note:${esc(name)}">Save note</button>
-        <span class="note-status" data-note-status="${esc(name)}">${note ? 'Saved in config.json on this computer. Not in Export JSON.' : 'One short note. Saved in config.json, not in Export JSON.'}</span>
+        ${aiBtn}
+        <span class="note-status" data-note-status="${esc(name)}">${note ? 'Saved in data/notes/notes.json on this computer. Not in Export JSON.' : 'One short note. Saved in data/notes/notes.json, not in Export JSON.'}</span>
       </div>
     </div>`;
 }
@@ -868,6 +873,7 @@ function renderCards(d) {
   const attn = [
     { key: 'error', label: 'Failed checks', count: gs.counts.error || 0, color: SEG_COLOR.error, tab: 'git', filter: 'error' },
     { key: 'dirty', label: 'Local changes', count: gs.dirty || 0, color: SEG_COLOR.updates, tab: 'git', filter: 'dirty' },
+    { key: 'tag-behind', label: 'Tag behind', count: gs.tagBehind || 0, color: SEG_COLOR.updates, tab: 'git', filter: 'tag-behind' },
     { key: 'unknown', label: 'Unknown version', count: msAll.unknown, color: SEG_COLOR.unknown, tab: msMgr.unknown ? 'manager' : 'manual', filter: 'unknown' },
   ];
   if (msAll.review) attn.push({ key: 'review', label: 'Check versions', count: msAll.review, color: SEG_COLOR.review, tab: msMgr.review ? 'manager' : 'manual', filter: 'review' });
@@ -916,20 +922,21 @@ function toggleExpand(key) {
 
 function renderGitChips() {
   const d = state.data;
-  const gs = d ? gitSummary() : { counts: {}, ignored: 0, pinned: 0, dirty: 0, total: 0, registry: 0 };
+  const gs = d ? gitSummary() : { counts: {}, ignored: 0, pinned: 0, dirty: 0, total: 0, registry: 0, tagBehind: 0 };
   const gc = gs.counts;
   const total = d ? gs.total : 0;
   const regCount = d ? gs.registry : 0;
   const chips = GIT_FILTERS.filter(([key]) => {
     if (key === 'no-remote') return (gc['no-remote'] || 0) > 0;
     if (key === 'registry') return regCount > 0;
+    if (key === 'tag-behind') return gs.tagBehind > 0;
     if (key === 'pinned') return gs.pinned > 0;
     if (key === 'ignored') return gs.ignored > 0;
     return true;
   });
   if (!chips.some(([key]) => key === state.gitFilter)) state.gitFilter = 'all';
   $('#git-chips').innerHTML = chips.map(([key, label]) => {
-    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? gs.dirty : key === 'ignored' ? gs.ignored : key === 'pinned' ? gs.pinned : (gc[key] || 0);
+    const count = key === 'all' ? total : key === 'registry' ? regCount : key === 'dirty' ? gs.dirty : key === 'tag-behind' ? gs.tagBehind : key === 'ignored' ? gs.ignored : key === 'pinned' ? gs.pinned : (gc[key] || 0);
     const active = state.gitFilter === key;
     const cls = ['chip'];
     if (active) cls.push('active');
@@ -955,6 +962,8 @@ function gitFiltered() {
         if (!it.registry) return false;
       } else if (state.gitFilter === 'dirty') {
         if (!it.dirty) return false;
+      } else if (state.gitFilter === 'tag-behind') {
+        if (it.tag_status !== 'behind') return false;
       } else if (state.gitFilter !== 'all' && gitEffective(it) !== state.gitFilter) return false;
     }
     if (!q) return true;
@@ -963,6 +972,7 @@ function gitFiltered() {
     const pack = reg.pack || {};
     return [
       it.name, it.remote, it.branch, it.status, st.label || '',
+      it.local_tag, it.remote_tag,
       pack.id, pack.name, pack.version, (reg.evidence || []).join(' '),
       noteFor(it.name),
     ].join(' ').toLowerCase().includes(q);
@@ -1001,7 +1011,7 @@ function gitRow(it) {
       <td class="mono num">${regPack ? fmtCount(regPack.downloads) : '–'}</td>
       <td class="mono num">${regPack ? fmtCount(regPack.github_stars) : '–'}</td>
       <td class="col-node">
-        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'git') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'git'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}
+        <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.tag_status === 'behind' ? `<span class="mini-badge warn" title="Local tag ${esc(it.local_tag || 'unknown')}, newest remote tag ${esc(it.remote_tag || 'unknown')}. The branch check compares commits only.">tag behind</span>` : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'git') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'git'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}
       </td>
       <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
       <td>${branch}</td>
@@ -1058,7 +1068,18 @@ function gitDetail(it) {
   if (it.dirty) {
     parts.push(hint('warn', 'amber', '<strong>Local changes.</strong> Save or stash uncommitted files before you pull.'));
   }
-  if (it.note) parts.push(hint('warn', 'grey', esc(it.note)));
+  const defaultShort = String(it.default_branch || '').replace(/^refs\/heads\//, '');
+  if (it.note && !it.detached) parts.push(hint('warn', 'grey', esc(it.note)));
+  if (it.tag_status === 'behind') {
+    parts.push(hint('warn', 'amber', `<strong>Version tag behind.</strong> Local tag <code>${esc(it.local_tag)}</code>, newest remote tag <code>${esc(it.remote_tag)}</code>. The status check compares commits in your branch only.`));
+  } else if (it.tag_status === 'ahead') {
+    parts.push(hint('warn', 'blue', `Your local version tag <code>${esc(it.local_tag)}</code> is newer than the newest tag on the remote (<code>${esc(it.remote_tag)}</code>).`));
+  }
+  if (it.detached) {
+    parts.push(hint('warn', 'blue', `<strong>Detached HEAD.</strong> This folder is on a fixed commit, not a branch. <code>git pull</code> does not update it.${defaultShort ? ` The check compares it with the remote default branch (<code>${esc(defaultShort)}</code>).` : ''}`));
+  } else if (it.branch && defaultShort && it.branch !== defaultShort && !it.note) {
+    parts.push(hint('warn', 'grey', `You are on branch <code>${esc(it.branch)}</code>. The remote default branch is <code>${esc(defaultShort)}</code>. New releases may be on the default branch.`));
+  }
   if (pin && !pinOn) {
     parts.push(hint('warn', 'amber', `The pin is for ${esc(pinLabel(pin))}, but the local commit is now ${esc((it.local_head || '').slice(0, 7) || 'unknown')}. Pin again or remove the pin.`));
   } else if (pinOn && it.status === 'update-available') {
@@ -1086,8 +1107,6 @@ function gitDetail(it) {
     parts.push(hint('check', 'blue', `The remote head is already in your history. No pull needed.${extra}`));
   } else if (it.status === 'no-remote') {
     parts.push(hint('warn', 'grey', 'No origin remote. Updates cannot be checked.'));
-  } else if (it.status === 'update-available' && it.detached) {
-    parts.push(hint('warn', 'blue', '<strong>Detached HEAD.</strong> <code>git pull</code> does not update this folder.'));
   }
 
   parts.push(noteBlock(it.name));
@@ -1097,7 +1116,9 @@ function gitDetail(it) {
       <div><span class="k">Remote</span>${url ? `<a class="link-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><code>${esc(it.remote)}</code></a>` : `<code>${esc(it.remote || '–')}</code>`}</div>
       <div><span class="k">Local commit</span><code>${esc(it.local_head || '–')}</code></div>
       <div><span class="k">Remote commit</span><code>${esc(it.remote_head || '–')}</code></div>
-      <div><span class="k">Branch</span>${esc(it.branch || '(detached HEAD)')}${it.detached && it.default_branch ? ` · remote default: ${esc(it.default_branch.replace(/^refs\/heads\//, ''))}` : ''}</div>
+      <div><span class="k">Branch</span>${esc(it.branch || '(detached HEAD)')}${it.detached && defaultShort ? ` · remote default: ${esc(defaultShort)}` : ''}</div>
+      <div><span class="k">Local version tag</span>${it.local_tag ? `<code>${esc(it.local_tag)}</code>${it.local_tag_distance ? ` · ${it.local_tag_distance} commit${it.local_tag_distance === 1 ? '' : 's'} after` : ''}` : '–'}</div>
+      <div><span class="k">Newest remote tag</span>${it.remote_tag ? `<code>${esc(it.remote_tag)}</code>` : '–'}</div>
       <div><span class="k">Last local commit</span>${esc(fmtTime(it.commit_date))}</div>
       <div><span class="k">Last remote commit</span>${esc(fmtTime(it.remote_commit_date))}</div>
       <div><span class="k">Folder size</span>${esc(humanSize(it.size_bytes || 0))}</div>
@@ -1259,9 +1280,6 @@ function manualDetail(it, source = 'manual') {
   if (repoUrl) actions.push(tile({ icon: 'ai', title: 'Ask AI about this update', sub: shortRepo(repoUrl), action: 'ai-review:' + it.name }));
   if (it.matched && pack) {
     actions.push(tile({ icon: 'registry', title: `Pack ${pack.id}`, sub: `Latest version ${pack.version || 'unknown'} · click to copy id`, copy: pack.id }));
-    if (it.confidence !== 'review') {
-      actions.push(tile({ icon: 'comfy', title: 'Install in ComfyUI', sub: 'Manager → Custom Nodes → Install', href: comfyUrl() || undefined }));
-    }
   }
   // Local controls: pin and ignore. Both can be undone.
   if (ignored) {
@@ -1735,6 +1753,45 @@ function saveNote(name, btn) {
   });
 }
 
+async function listEditedFiles(name, btn) {
+  const box = btn.closest('.detail-inner');
+  const ta = box ? box.querySelector('[data-note-for]') : null;
+  const status = box ? box.querySelector('[data-note-status]') : null;
+  if (!ta) return;
+  btn.disabled = true;
+  if (status) status.textContent = 'Reading local changes…';
+  try {
+    const r = await api('/api/ai/edited-files', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const list = String(r.note || '').trim();
+    if (!r.total) {
+      if (status) status.textContent = list || 'No edited files found. All tracked files match the last commit and there are no untracked files.';
+      return;
+    }
+    const old = ta.value.trim();
+    let text = old || list;
+    let replaced = false;
+    if (old && !old.includes(list)) {
+      const joined = old + '\n\n' + list;
+      text = joined.length <= NOTE_MAX ? joined : list;
+      replaced = text === list;
+    }
+    ta.value = text.slice(0, NOTE_MAX);
+    if (status) {
+      const extra = r.warning ? ' ' + r.warning : '';
+      const oldNote = replaced ? ' The old note was full, so the list replaced it.' : '';
+      status.textContent = `List added to the note box (${r.total} file${r.total === 1 ? '' : 's'}). Check it, then click Save note.${oldNote}${extra}`;
+    }
+  } catch (err) {
+    if (status) status.textContent = err.message || String(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function openFolder(path) {
   try {
     await api('/api/open-folder', {
@@ -2010,7 +2067,7 @@ function hideSettingsMsg() {
   el.className = 'settings-msg hidden';
 }
 
-const COMFY_PORT_HINT = 'Used by the “Install in ComfyUI” tile. Standard port: 8188.';
+const COMFY_PORT_HINT = 'Checked by Auto-detect and Validate port. Standard port: 8188.';
 
 function updateAiStatus(ai) {
   const btn = $('#ai-status-btn');
@@ -2796,6 +2853,8 @@ function bindEvents() {
           unpinNode(action.slice('unpin:'.length));
         } else if (action.startsWith('save-note:')) {
           saveNote(action.slice('save-note:'.length), actionBtn);
+        } else if (action.startsWith('edited-files:')) {
+          listEditedFiles(action.slice('edited-files:'.length), actionBtn);
         }
         return;
       }
