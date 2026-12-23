@@ -151,6 +151,20 @@ test('ignore and pin toggles finish saving before the next refresh and reload af
   assert.equal(run('pinActive("ManualOlder", state.data.manual.items[0], "manual")'), true);
 });
 
+test('changes tab shows version state labels', () => {
+  const { state, els, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  state.data.changes = {
+    previous_generated_at: '2026-01-01T09:00:00+00:00',
+    new_nodes: [], removed_nodes: [], git_status_changes: [], registry_changes: [], dirty_changes: [],
+    version_state_changes: [{ name: 'ManualOlder', old: 'older', new: 'same' }],
+  };
+  run('renderChanges()');
+  const html = els.get('#changes-body').innerHTML;
+  assert.match(html, /Update available → Same as latest/);
+  assert.doesNotMatch(html, /older → same/);
+});
+
 test('manual folders show Pinned while pinned and go back to their version status after unpin', async () => {
   const serverLocal = { notes: {}, ignored: [], pins: {} };
   const fetchImpl = async (path, opts = {}) => {
@@ -167,22 +181,22 @@ test('manual folders show Pinned while pinned and go back to their version statu
 
   let older = run('manualRow(state.data.manual.items[0])');
   let unmatched = run('manualRow(state.data.manual.items[1])');
-  assert.match(older, /Newer version/);
-  assert.doesNotMatch(older, /badge blue">Pinned</);
-  assert.doesNotMatch(unmatched, /badge blue">Pinned</);
+  assert.match(older, /badge amber"[^>]*>Update available</);
+  assert.doesNotMatch(older, /badge blue"[^>]*>Pinned</);
+  assert.doesNotMatch(unmatched, /badge blue"[^>]*>Pinned</);
 
   await run('pinNode("ManualOlder")');
   assert.equal(run('manualEffective(state.data.manual.items[0])'), 'pinned');
   older = run('manualRow(state.data.manual.items[0])');
-  assert.match(older, /badge blue">Pinned</);
-  assert.doesNotMatch(older, /Newer version/);
+  assert.match(older, /badge blue"[^>]*>Pinned</);
+  assert.doesNotMatch(older, /badge amber"[^>]*>Update available</);
   assert.match(run('manualDetail(state.data.manual.items[0])'), /Remove pin/);
   assert.match(run('manualDetail(state.data.manual.items[0])'), /Pinned at 1\.0\.0/);
 
   await run('pinNode("ManualUnmatched")');
   assert.equal(run('manualEffective(state.data.manual.items[1])'), 'pinned');
   unmatched = run('manualRow(state.data.manual.items[1])');
-  assert.match(unmatched, /badge blue">Pinned</);
+  assert.match(unmatched, /badge blue"[^>]*>Pinned</);
   assert.match(run('manualDetail(state.data.manual.items[1])'), /Pinned at unknown/);
   assert.equal(run('manualSummary().pinned'), 2);
 
@@ -196,14 +210,14 @@ test('manual folders show Pinned while pinned and go back to their version statu
   await run('unpinNode("ManualOlder")');
   assert.equal(run('manualEffective(state.data.manual.items[0])'), 'older');
   older = run('manualRow(state.data.manual.items[0])');
-  assert.match(older, /Newer version/);
-  assert.doesNotMatch(older, /badge blue">Pinned</);
+  assert.match(older, /badge amber"[^>]*>Update available</);
+  assert.doesNotMatch(older, /badge blue"[^>]*>Pinned</);
   assert.doesNotMatch(run('manualDetail(state.data.manual.items[0])'), /Pinned at 1\.0\.0/);
 
   await run('unpinNode("ManualUnmatched")');
   assert.equal(run('manualEffective(state.data.manual.items[1])'), '');
   unmatched = run('manualRow(state.data.manual.items[1])');
-  assert.doesNotMatch(unmatched, /badge blue">Pinned</);
+  assert.doesNotMatch(unmatched, /badge blue"[^>]*>Pinned</);
   assert.match(unmatched, /<span class="muted">–<\/span>/);
   assert.equal(run('manualSummary().pinned'), 0);
 

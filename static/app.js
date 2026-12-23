@@ -68,12 +68,12 @@ const MANUAL_CHIP_HELP = {
   same: 'Local version equals the latest version in ComfyUI Manager.',
   newer: 'Local version is newer than the latest version in ComfyUI Manager.',
   unknown: 'Matched to a pack, but the local version cannot be read.',
-  pinned: 'Manual folders that you pinned to a version. “Newer version” alerts are muted while the version stays the same.',
+  pinned: 'Manual folders that you pinned to a version. “Update available” alerts are muted while the version stays the same.',
   ignored: 'Manual folders that you hid from the lists. Use this chip to see them and show them again.',
 };
 
 const VERSION_STATE = {
-  older: ['amber', 'Newer version'],
+  older: ['amber', 'Update available'],
   pinned: ['blue', 'Pinned'],
   same: ['green', 'Same as latest'],
   newer: ['blue', 'Local newer'],
@@ -233,7 +233,7 @@ const INFO = {
   'panel-history': {
     title: 'Check history',
     sub: 'History panel',
-    body: '<p>The dashboard keeps a short record in <code>data/history.json</code> on this computer. It adds a record only when a git node status or a manual folder version changes. The first check is always saved. It keeps the newest 60 records for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked, for each saved change.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Newer version</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: ComfyUI Manager match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
+    body: '<p>The dashboard keeps a short record in <code>data/history.json</code> on this computer. It adds a record only when a git node status or a manual folder version changes. The first check is always saved. It keeps the newest 60 records for git nodes and manual folders.</p><ul><li><strong>Recent checks</strong>: time, duration, updates available, failed checks, and how many git nodes and manual folders were checked, for each saved change.</li><li><strong>Waiting updates</strong>: how long a git update or a newer manual version has been waiting in each check.</li><li><strong>Recently updated</strong>: git nodes that moved from <strong>Update available</strong> to <strong>Up to date</strong>, and manual folders that moved from <strong>Update available</strong> to <strong>Same as latest</strong> or <strong>Local newer</strong>.</li><li><strong>Manual install changes</strong>: ComfyUI Manager match changes and version state changes for manual folders between two checks.</li><li><strong>Nodes with failed checks</strong>: how often each git node failed its remote check.</li></ul><p class="help-note">History is saved only on this computer. It is not included in Export JSON.</p>',
   },
   'panel-changes': {
     title: 'Changes since last check',
@@ -1156,7 +1156,7 @@ function renderManualChips(source = 'manual') {
   const chips = [['all', 'All', total], ['matched', 'Matched', ms.matched]];
   if (ms.review) chips.push(['review', 'Check versions', ms.review]);
   chips.push(['unmatched', 'No match', ms.unmatched]);
-  if (ms.older) chips.push(['older', 'Newer version', ms.older]);
+  if (ms.older) chips.push(['older', 'Update available', ms.older]);
   if (ms.same) chips.push(['same', 'Up to date', ms.same]);
   if (ms.newer) chips.push(['newer', 'Local newer', ms.newer]);
   if (ms.unknown) chips.push(['unknown', 'Unknown version', ms.unknown]);
@@ -1235,17 +1235,22 @@ function manualRow(it, source = 'manual') {
   const ignored = isIgnored(it.name);
   const pin = pinFor(it.name);
   const note = noteFor(it.name);
-  let badge;
-  if (!it.matched) badge = '<span class="badge grey">No match</span>';
-  else if (it.confidence === 'review') badge = '<span class="badge amber">Possible match</span>';
-  else badge = '<span class="badge green">Matched</span>';
+  const matchKey = !it.matched ? 'unmatched' : (it.confidence === 'review' ? 'review' : 'matched');
+  const badge = matchKey === 'unmatched'
+    ? `<span class="badge grey" title="${esc(MANUAL_CHIP_HELP.unmatched)}">No match</span>`
+    : matchKey === 'review'
+      ? `<span class="badge amber" title="${esc(MANUAL_CHIP_HELP.review)}">Possible match</span>`
+      : `<span class="badge green" title="${esc(MANUAL_CHIP_HELP.matched)}">Matched</span>`;
 
   const repoUrl = pack ? safeUrl(pack.repository) : '';
   const evidence = it.evidence && it.evidence.length
     ? it.evidence[0]
     : (it.matched ? '' : 'No pack in ComfyUI Manager has this name or repository.');
-  const v = VERSION_STATE[ignored ? it.version_state : manualEffective(it)];
-  const versionBadge = v ? `<span class="badge ${v[0]}">${esc(v[1])}</span>` : '<span class="muted">–</span>';
+  const stateKey = ignored ? it.version_state : manualEffective(it);
+  const v = VERSION_STATE[stateKey];
+  const vTip = stateKey === 'local-version-unknown' ? MANUAL_CHIP_HELP.unknown : (MANUAL_CHIP_HELP[stateKey] || '');
+  const vTipAttr = vTip ? ` title="${esc(vTip)}"` : '';
+  const versionBadge = v ? `<span class="badge ${v[0]}"${vTipAttr}>${esc(v[1])}</span>` : '<span class="muted">–</span>';
 
   const row = `
     <tr class="row ${open ? 'expanded' : ''} ${ignored ? 'is-ignored' : ''}" data-expand="${esc(key)}">
@@ -1288,7 +1293,7 @@ function manualDetail(it, source = 'manual') {
     if (pin && !pinOn) {
       actions.push(tile({ icon: 'pin', title: 'Pin again at this version', sub: `Old pin: ${pinLabel(pin)}`, action: 'pin:' + it.name }));
     } else if (!pin) {
-      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute “Newer version” alerts while the folder stays at ${esc((local.version || 'unknown'))}`, action: 'pin:' + it.name }));
+      actions.push(tile({ icon: 'pin', title: 'Pin at this version', sub: `Mute “Update available” alerts while the folder stays at ${esc((local.version || 'unknown'))}`, action: 'pin:' + it.name }));
     }
     if (pin) actions.push(tile({ icon: 'pin', title: 'Remove pin', sub: `Pinned at ${pinLabel(pin)}`, action: 'unpin:' + it.name }));
     actions.push(tile({ icon: 'eyeOff', title: 'Ignore this folder', sub: 'Hide it from the lists. You can undo this.', action: 'ignore:' + it.name }));
@@ -1302,7 +1307,7 @@ function manualDetail(it, source = 'manual') {
   if (pin && !pinOn) {
     parts.push(hint('warn', 'amber', `The pin is for ${esc(pinLabel(pin))}, but the local version is now ${esc((local.version || 'unknown'))}. Pin again or remove the pin.`));
   } else if (pinOn && it.version_state === 'older') {
-    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The “Newer version” alert is muted. Remove the pin to see it again.`));
+    parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. The “Update available” alert is muted. Remove the pin to see it again.`));
   } else if (pinOn) {
     parts.push(hint('warn', 'blue', `Pinned at ${esc(pinLabel(pin))}. Remove the pin to clear this status.`));
   }
@@ -1403,7 +1408,7 @@ function renderAllChips() {
   }
   const chips = [['all', 'All', counts.all]];
   for (const key of ['git', 'manager', 'manual']) chips.push([key, ALL_SOURCE_LABEL[key], counts[key]]);
-  if (counts.older) chips.push(['older', 'Newer version', counts.older]);
+  if (counts.older) chips.push(['older', 'Update available', counts.older]);
   if (counts.ignored) chips.push(['ignored', 'Ignored', counts.ignored]);
   if (!chips.some(([key]) => key === state.allFilter)) state.allFilter = 'all';
   const el = $('#all-chips');
@@ -1545,7 +1550,7 @@ function renderChanges() {
   parts.push(section('Removed nodes', ch.removed_nodes, (n) => `<li class="change-removed">− ${esc(n)}</li>`));
   parts.push(section('Git status changes', ch.git_status_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
   parts.push(section('ComfyUI Manager match changes', ch.registry_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
-  parts.push(section('Version state changes', ch.version_state_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(c.old)} → ${esc(c.new)}</li>`));
+  parts.push(section('Version state changes', ch.version_state_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${esc(historyStateLabel(c.old))} → ${esc(historyStateLabel(c.new))}</li>`));
   parts.push(section('Dirty state changes', ch.dirty_changes, (c) => `<li><strong>${esc(c.name)}</strong>: ${c.old ? 'dirty' : 'clean'} → ${c.new ? 'dirty' : 'clean'}</li>`));
 
   const hasAny = ch.new_nodes.length || ch.removed_nodes.length || ch.git_status_changes.length ||

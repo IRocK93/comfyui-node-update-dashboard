@@ -921,6 +921,9 @@ def apply_edited_files_ai(parsed, facts):
     return out
 
 
+NEW_FILE_LINES = 10
+
+
 def edited_file_line(f, summary=""):
     label = str(f.get("label") or "modified")
     if f.get("old_path"):
@@ -931,35 +934,71 @@ def edited_file_line(f, summary=""):
     return line
 
 
+def _new_file_entries(files):
+    """Return [(note line, file count)] for new files, grouped by top folder."""
+    root, groups = [], {}
+    for f in files:
+        path = str(f.get("path") or "")
+        if not path:
+            continue
+        if "/" in path:
+            groups.setdefault(path.split("/", 1)[0] + "/", []).append(path)
+        else:
+            root.append(path)
+    entries = [(f"- {p} (new file)", 1) for p in sorted(root, key=str.lower)]
+    for top in sorted(groups, key=str.lower):
+        paths = sorted(groups[top], key=str.lower)
+        if len(paths) == 1:
+            entries.append((f"- {paths[0]} (new file)", 1))
+        else:
+            entries.append((f"- {top} ({len(paths)} new files)", len(paths)))
+    return entries
+
+
 def build_edited_files_note(facts, summaries=None):
     """Build the note text from the file facts only. AI summaries are optional."""
     limit = checker.LOCAL_NOTE_MAX
     files = (facts or {}).get("files") or []
     total = int((facts or {}).get("total") or len(files))
     summaries = summaries or {}
+    skipped = int((facts or {}).get("ignored_new_files") or 0)
+    skip_line = ""
+    if skipped:
+        skip_line = (f"Skipped {skipped} new file{'' if skipped == 1 else 's'} "
+                     "that the pack's .comfyignore lists.")
     if not files:
-        return (facts or {}).get("empty_text") or (
+        text = (facts or {}).get("empty_text") or (
             "No manually edited files found. Tracked files match the last commit "
             "and there are no untracked files."
         )
+        return (text + ("\n" + skip_line if skip_line else ""))[:limit]
     header = (facts or {}).get("header") or "Edited files (based on git, not committed):"
+    entries = []
+    for f in files:
+        if f.get("status") != "?":
+            entries.append((edited_file_line(f, summaries.get(f.get("path"), "")), 1))
+    # New files are low priority: group them by folder and keep the note short.
+    entries += _new_file_entries([f for f in files if f.get("status") == "?"])[:NEW_FILE_LINES]
     lines = [header]
     used = len(header)
     shown = 0
-    for f in files:
-        line = edited_file_line(f, summaries.get(f.get("path"), ""))
-        rest_after = total - shown - 1
+    for line, count in entries:
+        rest_after = total - shown - count
         tail_len = 0
         if rest_after > 0:
             tail_len = len(f"\n... and {rest_after} more file{'' if rest_after == 1 else 's'}.")
+        if skip_line:
+            tail_len += 1 + len(skip_line)
         if used + 1 + len(line) + tail_len > limit:
             break
         lines.append(line)
         used += 1 + len(line)
-        shown += 1
+        shown += count
     rest = total - shown
     if rest > 0:
         lines.append(f"... and {rest} more file{'' if rest == 1 else 's'}.")
+    if skip_line:
+        lines.append(skip_line)
     return "\n".join(lines)[:limit]
 
 

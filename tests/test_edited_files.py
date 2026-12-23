@@ -150,6 +150,35 @@ class EditedFilesNoteTests(unittest.TestCase):
         self.assertIn("more file", note)
         self.assertNotIn("file_4.py", note)
 
+    def test_new_files_are_grouped_by_folder(self):
+        facts = make_facts(files=[
+            {"path": "nodes.py", "status": "M", "label": "modified"},
+            {"path": "patch.py", "status": "?", "label": "new file"},
+            {"path": "scripts/a.py", "status": "?", "label": "new file"},
+            {"path": "scripts/b.py", "status": "?", "label": "new file"},
+            {"path": "docs/x.md", "status": "?", "label": "new file"},
+        ])
+        self.assertEqual(
+            server.build_edited_files_note(facts),
+            "Edited files (based on git, not committed):\n"
+            "- nodes.py (modified)\n"
+            "- patch.py (new file)\n"
+            "- docs/x.md (new file)\n"
+            "- scripts/ (2 new files)",
+        )
+
+    def test_many_new_file_lines_are_cut_and_counted(self):
+        files = []
+        for i in range(12):
+            files.append({"path": f"dir{i}/a.py", "status": "?", "label": "new file"})
+            files.append({"path": f"dir{i}/b.py", "status": "?", "label": "new file"})
+        facts = make_facts(files=files)
+        with mock.patch.object(server, "NEW_FILE_LINES", 3):
+            note = server.build_edited_files_note(facts)
+        self.assertIn("- dir0/ (2 new files)", note)
+        self.assertNotIn("dir3/", note)
+        self.assertTrue(note.endswith("... and 18 more files."))
+
     def test_parse_json_content(self):
         self.assertEqual(server.parse_json_content('```json\n{"files": []}\n```'), {"files": []})
         self.assertEqual(server.parse_json_content('{"files": []}'), {"files": []})
@@ -223,6 +252,60 @@ class RegistryPackageTests(unittest.TestCase):
         self.assertEqual(facts["total"], 0)
         note = server.build_edited_files_note(facts)
         self.assertIn("All files match the Comfy Registry pack demo-pack version 1.0.0.", note)
+
+    def test_comfyignore_hides_dev_files_from_new_files(self):
+        ignore = "# dev tooling\nscripts/\ndocs/\nassets/demo/\n.clauderules\n.gitlab-ci.yml\n"
+        with open(os.path.join(self.node, ".comfyignore"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(ignore)
+        for rel in ("scripts/check.py", "scripts/sub/gen.py", "docs/math.md",
+                    "assets/demo/index.html", ".clauderules", ".gitlab-ci.yml"):
+            full = os.path.join(self.node, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8", newline="\n") as f:
+                f.write("x\n")
+        zip_bytes = make_zip({
+            "pack-node-1.0.0/nodes.py": "print(2)\n",
+            "pack-node-1.0.0/README.md": "same\n",
+            "pack-node-1.0.0/.comfyignore": ignore,
+        })
+        facts = self.compare(zip_bytes)
+        self.assertEqual([f["path"] for f in facts["files"]], ["extra.py"])
+        self.assertEqual(facts["total"], 1)
+        self.assertEqual(facts["ignored_new_files"], 6)
+        note = server.build_edited_files_note(facts)
+        self.assertTrue(note.endswith("Skipped 6 new files that the pack's .comfyignore lists."))
+
+    def test_skipped_new_files_are_counted_when_nothing_changed(self):
+        ignore = "scripts/\n"
+        with open(os.path.join(self.node, ".comfyignore"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(ignore)
+        full = os.path.join(self.node, "scripts", "check.py")
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
+            f.write("x\n")
+        os.remove(os.path.join(self.node, "extra.py"))
+        zip_bytes = make_zip({
+            "pack-node-1.0.0/nodes.py": "print(2)\n",
+            "pack-node-1.0.0/README.md": "same\n",
+            "pack-node-1.0.0/.comfyignore": ignore,
+        })
+        facts = self.compare(zip_bytes)
+        self.assertEqual(facts["total"], 0)
+        note = server.build_edited_files_note(facts)
+        self.assertIn("All files match the Comfy Registry pack demo-pack version 1.0.0.", note)
+        self.assertIn("Skipped 1 new file that the pack's .comfyignore lists.", note)
+
+    def test_comfyignore_with_negation_is_not_used(self):
+        ignore = "*\n!nodes.py\n"
+        with open(os.path.join(self.node, ".comfyignore"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(ignore)
+        zip_bytes = make_zip({
+            "pack-node-1.0.0/nodes.py": "print(2)\n",
+            "pack-node-1.0.0/README.md": "same\n",
+            "pack-node-1.0.0/.comfyignore": ignore,
+        })
+        facts = self.compare(zip_bytes)
+        self.assertIn("extra.py", [f["path"] for f in facts["files"]])
 
     def test_download_error_is_returned(self):
         facts = self.compare(None, "Version 1.0.0 of pack demo-pack is not in the Comfy Registry.")

@@ -21,6 +21,7 @@ from __future__ import annotations
 import concurrent.futures
 import datetime as dt
 import difflib
+import fnmatch
 import hashlib
 import io
 import json
@@ -992,6 +993,44 @@ def _skip_compare_path(rel):
     return name in SKIP_FILES or name.endswith((".pyc", ".pyo"))
 
 
+def _comfyignore_rules(raw):
+    """Return (pattern, dir_only) pairs from .comfyignore bytes, or [].
+
+    A file with a "!" line returns []: negations are not parsed, so no real
+    file is hidden by mistake.
+    """
+    if not raw:
+        return []
+    out = []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("!"):
+            return []
+        dir_only = line.endswith("/")
+        pat = line.rstrip("/").lstrip("/")
+        if pat:
+            out.append((pat, dir_only))
+    return out
+
+
+def _comfyignore_ignored(rel, patterns):
+    """True when rel matches a .comfyignore pattern (gitignore subset)."""
+    parts = rel.split("/")
+    for pat, dir_only in patterns:
+        if "/" in pat:
+            if not dir_only and fnmatch.fnmatchcase(rel, pat):
+                return True
+            if any(fnmatch.fnmatchcase("/".join(parts[:i]), pat) for i in range(1, len(parts))):
+                return True
+        else:
+            names = parts[:-1] if dir_only else parts
+            if any(fnmatch.fnmatchcase(n, pat) for n in names):
+                return True
+    return False
+
+
 def _zip_members(blob):
     """Return (sha256 map, small text bytes map) for a pack zip.
 
@@ -1076,7 +1115,15 @@ def registry_edited_files(name, pack_id, version):
                 continue
     modified = sorted(p for p in set(pkg_hash) & set(local) if pkg_hash[p] != local[p])
     deleted = sorted(set(pkg_hash) - set(local))
-    added = sorted(set(local) - set(pkg_hash))
+    # The pack's own .comfyignore lists dev and tool files that are not part
+    # of an install, so they are not reported as new files.
+    ignore = _comfyignore_rules(pkg_texts.get(".comfyignore"))
+    added, ignored_new = [], 0
+    for p in sorted(set(local) - set(pkg_hash)):
+        if ignore and _comfyignore_ignored(p, ignore):
+            ignored_new += 1
+        else:
+            added.append(p)
     files = [{"path": p, "status": "M", "label": "modified"} for p in modified]
     files += [{"path": p, "status": "D", "label": "deleted"} for p in deleted]
     files += [{"path": p, "status": "?", "label": "new file"} for p in added]
@@ -1119,6 +1166,7 @@ def registry_edited_files(name, pack_id, version):
     return {
         "name": name, "pack_id": pack_id, "version": version,
         "files": files, "total": total, "truncated": total > EDITED_FILES_LIMIT,
+        "ignored_new_files": ignored_new,
         "diff": "\n".join(diff_parts), "diff_truncated": diff_truncated,
         "header": f"Edited files (based on Comfy Registry pack {pack_id} version {version}):",
         "empty_text": ("No edited files found. All files match the Comfy Registry pack "

@@ -136,7 +136,7 @@
         <select id="manager-sort">
           <option value="matched-first">Matches first</option>
           <option value="name">Name (A–Z)</option>
-          <option value="version-first">Newer version first</option>
+          <option value="version-first">Update available first</option>
           <option value="size">Folder size (largest first)</option>
           <option value="downloads">Pack downloads (most first)</option>
           <option value="stars">Pack stars (most first)</option>
@@ -150,7 +150,7 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Pack</th><th>Latest version</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
+            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th title="Whether the folder matches a pack in ComfyUI Manager. A match comes from an exact folder name, pyproject.toml project name, or repository URL.">Match</th><th>Pack</th><th>Latest version</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
           </tr>
         </thead>
         <tbody id="manager-body"></tbody>
@@ -175,7 +175,7 @@
         <select id="manual-sort">
           <option value="matched-first">Matches first</option>
           <option value="name">Name (A–Z)</option>
-          <option value="version-first">Newer version first</option>
+          <option value="version-first">Update available first</option>
           <option value="size">Folder size (largest first)</option>
           <option value="downloads">Pack downloads (most first)</option>
           <option value="stars">Pack stars (most first)</option>
@@ -189,7 +189,7 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th>Match</th><th>Pack</th><th>Latest version</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
+            <th class="num" title="Pack downloads"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7l4 4 4-4M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></th><th class="num" title="Pack stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l2 4.5 4.9.7-3.5 3.4.8 4.9L8 12.6l-4.2 2.4.8-4.9L1.1 6.7 6 6z" fill="currentColor"/></svg></th><th>Folder</th><th title="Whether the folder matches a pack in ComfyUI Manager. A match comes from an exact folder name, pyproject.toml project name, or repository URL.">Match</th><th>Pack</th><th>Latest version</th><th>Local</th><th>Version</th><th>Evidence</th><th>Repository</th>
           </tr>
         </thead>
         <tbody id="manual-body"></tbody>
@@ -305,7 +305,7 @@
           <dt>AI assistant</dt>
           <dd>Optional. Enable it in <strong>Settings</strong>, choose <strong>Local</strong> or <strong>Online</strong>, test the connection, then pick a model. Use the floating chat button or the review action on a node. A review shows <strong>System facts (from git)</strong> first, then the AI fields: changes, risk, recommendation, reason, conflicts, evidence and limits. The server checks the recommendation against git facts and lists its checks under <strong>System checks</strong>. Open <strong>Message sent to the AI model</strong> to see the exact system and user text that was sent. The round <strong>?</strong> next to the section explains what data is sent to the model. <strong>Temperature</strong> and <strong>Max tokens</strong> control reply style and length.</dd>
           <dt>Notes, Ignore and Pin</dt>
-          <dd>Open a row to add a short note, ignore the folder, or pin it to its current version. A note shows a <strong>note</strong> badge on the row. On git rows and matched ComfyUI Manager folders, <strong>List edited files with AI</strong> fills the note box with the files you edited locally. For git rows it compares your folder with the last commit (tracked changes plus untracked files). For ComfyUI Manager folders it downloads the exact installed pack version from the Comfy Registry and compares file hashes (cache and tool folders such as <code>__pycache__</code>, <code>.pytest_cache</code> and <code>venv</code> are skipped). The file list and status come from those facts only; the AI assistant adds a short description for each file when there is a diff. Check the list, then click <strong>Save note</strong>. Folders with no git folder and no matched pack version show a hint instead of the button. An ignored folder is hidden from the lists; the <strong>Ignored</strong> chip shows it so you can bring it back. A pin mutes the update alert while the folder stays at the same version; the <strong>Pinned</strong> chip shows all pins so you can remove them. All three are local only and are not part of Export JSON. Notes are saved in <code>data/notes/notes.json</code>; the ignore list and pins are saved in <code>config.json</code>.</dd>
+          <dd>Open a row to add a short note, ignore the folder, or pin it to its current version. A note shows a <strong>note</strong> badge on the row. On git rows and matched ComfyUI Manager folders, <strong>List edited files with AI</strong> fills the note box with the files you edited locally. For git rows it compares your folder with the last commit (tracked changes plus untracked files). For ComfyUI Manager folders it downloads the exact installed pack version from the Comfy Registry and compares file hashes (cache and tool folders such as <code>__pycache__</code>, <code>.pytest_cache</code> and <code>venv</code> are skipped). Files listed in the pack's <code>.comfyignore</code> are not new files; the note says how many are skipped. New files are grouped by folder in the note. The file list and status come from those facts only; the AI assistant adds a short description for each file when there is a diff. Check the list, then click <strong>Save note</strong>. Folders with no git folder and no matched pack version show a hint instead of the button. An ignored folder is hidden from the lists; the <strong>Ignored</strong> chip shows it so you can bring it back. A pin mutes the update alert while the folder stays at the same version; the <strong>Pinned</strong> chip shows all pins so you can remove them. All three are local only and are not part of Export JSON. Notes are saved in <code>data/notes/notes.json</code>; the ignore list and pins are saved in <code>config.json</code>.</dd>
           <dt>History tab</dt>
           <dd>Shows the last saved checks for git nodes and manual folders: how long a git update or a newer manual version has been waiting, which git nodes moved from update available to up to date, which manual folders moved from newer version to same or local newer, ComfyUI Manager match and version changes for manual folders, and which git nodes failed their remote check and how often. It is saved in <code>data/history.json</code> on this computer and is not part of Export JSON.</dd>
           <dt>Round ? buttons</dt>
