@@ -61,9 +61,15 @@ plain files and load no external resources.
 
 ## Quick start
 
-Double-click `start-dashboard.bat` in this folder. It starts the server and
-opens http://127.0.0.1:8765 in your browser. Close the window (or press
-Ctrl+C) to stop the server.
+Double-click `start-dashboard.bat` in this folder. It starts the server in
+the background with `pythonw.exe` (no console window stays open) and opens
+http://127.0.0.1:8765 in your browser. If the server already runs on that
+port, the launcher only opens the page.
+
+Click **Exit** in the top bar to stop the server. The page then shows
+**Start server**; click it to start the server again. While the server is
+stopped, the small hidden process stays open so the Start button can work.
+To end that process fully, end `pythonw.exe` in Task Manager.
 
 The launcher finds Python in this order:
 
@@ -309,8 +315,20 @@ Status values:
 | `update-available` | Remote target hash differs from local HEAD and is not an ancestor of local HEAD (or the remote hash is not in local history). |
 | `up-to-date` | Remote target hash equals local HEAD. |
 | `local-ahead` | Remote target hash is an ancestor of local HEAD. `ahead_count` shows local-only commits when known. |
-| `error` | A git command failed or timed out. `error` has the cleaned message. |
+| `error` | A git command failed or timed out. `error` has the cleaned message and `error_kind` shows the cause. |
 | `no-remote` | The git folder has no origin remote. |
+
+Error kinds for `status: "error"`:
+
+| `error_kind` | Row label | Meaning | Next steps |
+| --- | --- | --- | --- |
+| `remote-missing` | Remote not found | The repository was removed, renamed, made private, or is not a git repository. | Open the Repo link. If it shows 404, search GitHub for the new name. Update the remote URL or install the new copy. Ignore or disable a dead pack. |
+| `auth` | Access denied | Git could not sign in or has no access to the repository. | Check the SSH key, token or stored credentials. Confirm the account can open the repo. Ask for access if it is private. |
+| `network` | Network error | The check could not reach the remote (timeout, DNS, proxy, connection or TLS error). | Check the connection, VPN, proxy and DNS. Run Refresh checks again. Check SSH or local servers are online. |
+| `local` | Local git error | The checker could not read `git status` or the local commit in the folder. | Open the folder and check that `.git` is intact. Repair or reinstall the folder. |
+| `unknown` | Check failed | Any other git error, or the remote returned no branch head. | Read the git error in the open row, check the remote URL and branch, then refresh. |
+
+The checker stores the kind in `error_kind`. The open row shows the label, the git error text and the next steps. The page applies the same classification to old results that have no `error_kind`, so the labels work before the next refresh. Network errors use an amber badge; the other kinds use red.
 
 **Version tags:** a version tag is a tag like `v1.2.3` or `1.2.3` (also
 `v1.2`). Tags with a suffix such as `v1.2.3-beta` are ignored. `remote_tag`
@@ -483,7 +501,7 @@ The checker writes one JSON file with this shape (some fields omitted here):
 
 ```json
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "generated_at": "2026-12-19T10:27:43+11:00",
   "duration_seconds": 24.1,
   "paths": {
@@ -590,7 +608,9 @@ The checker writes one JSON file with this shape (some fields omitted here):
 Notes for consumers:
 
 - `version` is the checker's data format version.
-- `git.items[].status` is one of the five statuses above.
+- `git.items[].status` is one of the five statuses above. For `error` rows,
+  `git.items[].error_kind` is `remote-missing`, `auth`, `network`, `local`,
+  `unknown`, or empty for rows without an error.
 - `git.items[].registry` is `null` when no pack in ComfyUI Manager matches, or an
   object with `pack` (same shape as `manual.items[].pack`), `confidence`
   and `evidence`. `git.registry_matched` counts the non-null entries.
@@ -651,7 +671,8 @@ The server is a standard `ThreadingHTTPServer`. All responses are
 | `GET` | `/api/history` | Summary of `data/history.json`: `total_runs`, `nodes` (waiting time and error count per git node), `manual` (waiting time and version state per manual folder), `updated` (git nodes and manual folders that moved to a newer version), `manual_changes` (ComfyUI Manager match and version state changes for manual folders) and `runs` (newest 10 checks). Not part of Export JSON |
 | `POST` | `/api/open-folder` | Open a folder under `custom_nodes` in the system file manager. Body: `{"path": "<absolute path>"}`. Paths outside `custom_nodes` are rejected |
 | `POST` | `/api/update` | Start the update hold action for one git node. Body: `{"name": "<node>"}`. Checks the path under `custom_nodes`, then opens a terminal window and runs `git fetch`, then a fast-forward merge. This is the only API path that can change a node folder |
-| `POST` | `/api/shutdown` | Stop the dashboard server (the **Exit** button in the top bar) |
+| `POST` | `/api/shutdown` | Stop the dashboard server (the **Exit** button in the top bar). Sets `stopped` in `/api/status`. Other API calls return `503` until `/api/start` runs |
+| `POST` | `/api/start` | Start the stopped dashboard server again (the **Start server** button on the stopped page) |
 | `POST` | `/api/ai/models` | List models from the configured AI endpoint. Body may include `{enabled, base_url, api_key}` to use values from the open Settings window. Returns `{"ok": true, "models": [...]}` |
 | `POST` | `/api/ai/test` | Send a small test prompt to the configured AI endpoint. Returns `{"ok": true, "reply": "..."}` or an error |
 | `POST` | `/api/ai/review` | Review one node update with the configured AI model. Body: `{"name": "<node>"}`. Returns the checked review, the raw reply, the git context, `facts` (system facts for the UI), `parsed_ok`, and `model_input.messages` (the exact system and user messages sent to the model) |
@@ -688,9 +709,12 @@ leaves the previous `data/latest.json` in place and reports `error`.
 
 ## Dashboard features
 
-- **Launcher and Exit:** `start-dashboard.bat` starts the server and the
-  server opens the page in your browser. The **Exit** button in the top bar
-  stops the local server.
+- **Launcher, Exit and Start:** `start-dashboard.bat` starts the server in
+  the background (no console window) and the server opens the page in your
+  browser. The **Exit** button in the top bar stops the local server and
+  shows a page with a **Start server** button. The listener stays up while
+  stopped, so the Start button works; `/api/status` shows `"stopped": true`
+  and other API calls return `503`.
 - **Summary graphs** (click a legend row or badge to open the matching list):
   **All nodes** nested ring (outer: Git, ComfyUI Manager, Manual; inner: need
   update, no update), **Updates needed** ring (split by source), **Git
@@ -917,7 +941,9 @@ leaves the previous `data/latest.json` in place and reports `error`.
 | --- | --- |
 | `error while attempting to bind on address` / port in use | Change **Dashboard port** in Settings (restart the server after), or run once with `--port 8766` and open http://127.0.0.1:8766 |
 | Page shows "No ComfyUI Manager cache found" | Start ComfyUI Manager once so it downloads the pack list into `user/__manager/cache`, then refresh |
-| Many git rows show `Check failed` | Check network access to GitHub, DNS and proxy settings. Open a row to see the exact git error |
+| Many git rows show `Network error` | Check network access to GitHub, DNS, VPN and proxy settings, then run Refresh checks |
+| A git row shows `Remote not found` | Open the Repo link. The repository may be removed, renamed or private. Follow the next steps in the open row |
+| A git row shows `Access denied` | Check your git credentials, SSH key or token, and access to the repository |
 | Check is slow or stuck on a phase | Normal is about 30 seconds. Network timeouts are 30 seconds per repo and run 12 at a time |
 | `python` cannot find the file | Run from an absolute path as shown in Quick start, and use the venv Python |
 | Server shows old results after editing code | Restart `server.py` (Python modules are loaded once) |

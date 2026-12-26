@@ -67,6 +67,10 @@ RUN = {
     "running": False, "phase": "", "done": 0, "total": 0,
     "started_at": "", "finished_at": "", "error": "",
 }
+# The stopped state keeps the HTTP listener up so the page can offer a Start
+# button. All API calls except status/start/shutdown return 503 while stopped.
+SERVER_STATE = {"stopped": False}
+STOPPED_API_ALLOWED = "/api/status", "/api/start", "/api/shutdown"
 
 
 def run_snapshot():
@@ -153,6 +157,16 @@ def probe_comfy(port):
         url = f"http://127.0.0.1:{int(port)}/system_stats"
         with urllib.request.urlopen(url, timeout=0.5) as res:
             return res.status == 200 and b"comfyui_version" in res.read(4000)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def probe_dashboard(host, port):
+    """True when another dashboard server answers on http://<host>:<port>."""
+    try:
+        url = f"http://{host}:{int(port)}/api/status"
+        with urllib.request.urlopen(url, timeout=1) as res:
+            return res.status == 200 and b'"version"' in res.read(4000)
     except Exception:  # noqa: BLE001
         return False
 
@@ -1263,6 +1277,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path.startswith("/api/") and SERVER_STATE["stopped"] and path not in STOPPED_API_ALLOWED:
+            self.send_json({"error": "The dashboard server is stopped. Click Start server in the page.", "stopped": True}, status=503)
+            return
         if path in ("/", "/index.html"):
             self.send_file(os.path.join(STATIC, "index.html"))
         elif path.startswith("/static/"):
@@ -1285,6 +1302,7 @@ class Handler(BaseHTTPRequestHandler):
             snap = run_snapshot()
             snap["has_data"] = has_data()
             snap["version"] = checker.APP_VERSION
+            snap["stopped"] = SERVER_STATE["stopped"]
             self.send_json(snap)
         elif path == "/api/settings":
             self.send_json(settings_payload())
@@ -1352,6 +1370,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path.startswith("/api/") and SERVER_STATE["stopped"] and path not in STOPPED_API_ALLOWED:
+            self.send_json({"error": "The dashboard server is stopped. Click Start server in the page.", "stopped": True}, status=503)
+            return
         if path == "/api/refresh":
             started = start_refresh()
             snap = run_snapshot()
@@ -1451,10 +1472,12 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen(["x-terminal-emulator", "-e", "git -C '" + node_path + "' pull --ff-only --verbose"])
             self.send_json({"started": name, "path": node_path})
         elif path == "/api/shutdown":
+            # Pause the dashboard. The listener stays up so the page can click Start.
+            SERVER_STATE["stopped"] = True
             self.send_json({"stopped": True})
-            httpd = globals().get("HTTPD")
-            if httpd is not None:
-                threading.Thread(target=httpd.shutdown, daemon=True).start()
+        elif path == "/api/start":
+            SERVER_STATE["stopped"] = False
+            self.send_json({"started": True, "stopped": False})
         elif path == "/api/ai/models":
             body = self.read_json_body()
             cfg = checker.load_config()
@@ -1869,10 +1892,21 @@ def main():
     port = args.port or checker.load_config()["port"]
 
     ThreadingHTTPServer.allow_reuse_address = True
-    httpd = ThreadingHTTPServer((args.host, port), Handler)
+    url = f"http://{args.host}:{port}"
+    # Windows lets a second socket bind the same port when reuse_address is on.
+    # Check first: if this dashboard already runs, only open the page and stop.
+    if probe_dashboard(args.host, port):
+        print(f"Node update dashboard already runs: {url}", flush=True)
+        if not args.no_open:
+            webbrowser.open(url)
+        return
+    try:
+        httpd = ThreadingHTTPServer((args.host, port), Handler)
+    except OSError:
+        # The port is in use by another program.
+        raise
     global HTTPD
     HTTPD = httpd
-    url = f"http://{args.host}:{port}"
     print(f"Node update dashboard: {url}", flush=True)
     print(f"Serving static files from {STATIC}", flush=True)
     if not args.no_open:

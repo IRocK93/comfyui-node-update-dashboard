@@ -37,7 +37,7 @@ import zipfile
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 
 SAFETY_PATTERNS = [
     ("eval or exec", r"(?<![\w.])(eval|exec)\s*\(|\bbuiltins\.(eval|exec)\s*\("),
@@ -565,10 +565,53 @@ def git_edit_overlap(node_path, local_head, target):
     return _overlap_payload(edited & changed)
 
 
+GIT_ERROR_KINDS = ("remote-missing", "auth", "network", "local", "unknown")
+
+
+def classify_git_error(message, rc=0, stage="remote"):
+    """Classify a git check error into a small set of user-facing kinds."""
+    if stage == "local":
+        return "local"
+    text = (message or "").lower()
+    if not text.strip():
+        return ""
+    if rc == 124 or "timed out" in text or "timeout" in text:
+        return "network"
+    missing = (
+        "repository not found", "repository does not exist", "could not be found",
+        "not a git repository", "does not appear to be a git repository",
+        "repository was not found", "project not found", "remote: not found",
+        "returned error: 404",
+    )
+    if any(p in text for p in missing) or ("repository" in text and "not found" in text):
+        return "remote-missing"
+    auth = (
+        "authentication failed", "permission denied", "could not read username",
+        "could not read password", "terminal prompts disabled", "invalid username",
+        "invalid password", "access denied", "not authorized", "unauthorized",
+        "publickey", "host key verification failed", "returned error: 401",
+        "returned error: 403",
+    )
+    if any(p in text for p in auth):
+        return "auth"
+    network = (
+        "could not resolve host", "name or service not known", "temporary failure in name resolution",
+        "failed to connect", "could not connect", "connection refused", "connection reset",
+        "network is unreachable", "no route to host", "ssl", "tls", "gnutls",
+        "schannel", "proxy", "remote end hung up unexpectedly", "early eof",
+        "rate limit", "unable to access", "returned error: 429", "returned error: 500",
+        "returned error: 502", "returned error: 503", "returned error: 504",
+    )
+    if any(p in text for p in network):
+        return "network"
+    return "unknown"
+
+
 def git_error_item(name, message):
     return {
         "name": name, "path": os.path.join(CUSTOM, name), "checked_at": now_iso(),
-        "status": "error", "error": message[:260], "note": "", "dirty": False,
+        "status": "error", "error": message[:260], "error_kind": classify_git_error(message),
+        "note": "", "dirty": False,
         "edit_overlap": _overlap_payload([]), "registry_status": None,
         "branch": "", "detached": False, "remote": "", "local_head": "",
         "local_commit": "", "remote_head": "", "remote_commit": "",
@@ -589,6 +632,7 @@ def check_git_node(name):
     )
     if rc != 0:
         item["error"] = clean_err(err) or "git status failed."
+        item["error_kind"] = "local"
         return item
 
     lines = out.splitlines()
@@ -604,6 +648,7 @@ def check_git_node(name):
     rc, out, err = run_cmd(["git", "-C", path, "show", "-s", "--format=%H%n%cI", "HEAD"])
     if rc != 0:
         item["error"] = clean_err(err) or "Cannot read the local commit."
+        item["error_kind"] = "local"
         return item
     parts = out.splitlines()
     item["local_head"] = parts[0].strip() if parts else ""
@@ -638,6 +683,7 @@ def check_git_node(name):
         err_text = clean_err(err) or f"git ls-remote failed with code {rc}."
         item["status"] = "error"
         item["error"] = err_text
+        item["error_kind"] = classify_git_error(f"{err_text}\n{err}", rc)
         return item
 
     remote_head, default_branch, heads = parse_ls_remote(out)
@@ -653,6 +699,7 @@ def check_git_node(name):
     if not target:
         item["status"] = "error"
         item["error"] = "The remote returned no branch head."
+        item["error_kind"] = "unknown"
         return item
 
     item["remote_head"] = target

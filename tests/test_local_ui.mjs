@@ -93,7 +93,8 @@ function loadApp(fetchImpl) {
     createElement() { return fakeElement(); },
     body: fakeElement(),
   };
-  const location = { origin: 'http://127.0.0.1:8765', pathname: '/', hash: '' };
+  let reloads = 0;
+  const location = { origin: 'http://127.0.0.1:8765', pathname: '/', hash: '', reload() { reloads += 1; } };
   const ctx = vm.createContext({
     document,
     window: { addEventListener() {}, confirm() { return true; } },
@@ -108,7 +109,8 @@ function loadApp(fetchImpl) {
   vm.runInContext(code, ctx, { filename: 'static/app.js' });
   const state = vm.runInContext('state', ctx);
   return {
-    ctx, state, els, alerts,
+    ctx, state, els, alerts, document,
+    reloadCount: () => reloads,
     run: (expr) => vm.runInContext(expr, ctx),
   };
 }
@@ -212,6 +214,39 @@ test('changes tab labels folders moved to disabled as not removed', () => {
   assert.match(html, /→ <strong>ExtraMoved<\/strong> moved to disabled/);
   assert.match(html, /Removed nodes <span class="chip-count">1<\/span>.*ReallyGone/);
   assert.doesNotMatch(html, /change-removed">− (Moved|OldNode|ExtraMoved)/);
+});
+
+test('git errors show clear labels and next steps', () => {
+  const { state, run } = loadApp(async () => jsonRes({}));
+  state.data = sampleData();
+  const base = state.data.git.items[0];
+  const missing = {
+    ...base, name: 'DeadNode', status: 'error',
+    error: "fatal: repository 'https://github.com/r-vage/ComfyUI_SmartLLM/' not found",
+    error_kind: '',
+  };
+  state.data.git.items = [missing];
+  let row = run('gitRow(state.data.git.items[0])');
+  assert.match(row, /badge red"[^>]*>Remote not found</);
+  assert.doesNotMatch(row, />Check failed</);
+  let detail = run('gitDetail(state.data.git.items[0])');
+  assert.match(detail, /<strong>Remote not found\.<\/strong> The repository may be removed, renamed or private\./);
+  assert.match(detail, /search GitHub for the pack name or author/);
+  assert.match(detail, /remote set-url origin/);
+  assert.match(detail, /Git error:<\/strong> <code>fatal: repository/);
+
+  for (const [kind, label, cls, step] of [
+    ['auth', 'Access denied', 'red', /Sign in to git on this computer/],
+    ['network', 'Network error', 'amber', /Check your internet connection, VPN, proxy and DNS/],
+    ['local', 'Local git error', 'red', /check that its \.git folder is intact/],
+    ['unknown', 'Check failed', 'red', /Read the git error below/],
+  ]) {
+    state.data.git.items = [{ ...base, status: 'error', error: 'some error', error_kind: kind }];
+    row = run('gitRow(state.data.git.items[0])');
+    assert.match(row, new RegExp(`badge ${cls}"[^>]*>${label}<`));
+    detail = run('gitDetail(state.data.git.items[0])');
+    assert.match(detail, step);
+  }
 });
 
 test('manual folders show Pinned while pinned and go back to their version status after unpin', async () => {
@@ -540,4 +575,25 @@ test('quick pin and unpin toggles save one after the other', async () => {
   assert.deepEqual(clone(state.local.pins), {});
   assert.equal(run('manualSummary().pinned'), 0);
   assert.deepEqual(alerts, []);
+});
+
+test('Exit shows a stopped page with Start server, and Start posts /api/start', async () => {
+  const calls = [];
+  const fetchImpl = async (path, opts = {}) => {
+    calls.push((opts.method || 'GET') + ' ' + path);
+    if (path === '/api/status') return jsonRes({ stopped: true, running: false, has_data: true });
+    if (path === '/api/shutdown') return jsonRes({ stopped: true });
+    if (path === '/api/start') return jsonRes({ started: true, stopped: false });
+    return jsonRes({});
+  };
+  const app = loadApp(fetchImpl);
+  await app.run('boot()');
+  assert.match(app.document.body.innerHTML, /Dashboard server stopped/);
+  assert.match(app.document.body.innerHTML, /id="start-server-btn"/);
+  await app.run('exitDashboard()');
+  assert.ok(calls.includes('POST /api/shutdown'), 'Exit stops the server');
+  assert.match(app.document.body.innerHTML, /Start server/);
+  await app.run('startDashboard()');
+  assert.ok(calls.includes('POST /api/start'), 'Start server button starts the server');
+  assert.equal(app.reloadCount(), 1);
 });

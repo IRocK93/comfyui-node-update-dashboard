@@ -31,6 +31,88 @@ const GIT_STATUS = {
   'no-remote': { label: 'No remote', cls: 'grey' },
 };
 
+const GIT_ERROR_LABEL = {
+  'remote-missing': 'Remote not found',
+  'auth': 'Access denied',
+  'network': 'Network error',
+  'local': 'Local git error',
+  'unknown': 'Check failed',
+};
+
+const GIT_ERROR_INFO = {
+  'remote-missing': {
+    title: 'Remote not found',
+    text: 'The repository may be removed, renamed or private.',
+    steps: [
+      'Open the Repo ↗ link in this row. If the page shows 404, search GitHub for the pack name or author.',
+      'If you find the new repository, point the folder at it: git -C "<folder>" remote set-url origin <new-url>. Or remove the old folder and install the new copy.',
+      'If the pack is no longer used, click Ignore or move the folder to disabled.',
+      'For a private repository, check that your git account has access.',
+    ],
+  },
+  'auth': {
+    title: 'Access denied',
+    text: 'The remote exists, but git could not sign in or has no access.',
+    steps: [
+      'Sign in to git on this computer. Check your SSH key, token or stored credentials.',
+      'Confirm that your git account can open the repository in a browser.',
+      'For a private repository, ask the owner for access.',
+      'Then click Refresh checks.',
+    ],
+  },
+  'network': {
+    title: 'Network error',
+    text: 'The check could not reach the remote.',
+    steps: [
+      'Check your internet connection, VPN, proxy and DNS.',
+      'Click Refresh checks again in a moment. Other nodes may show the same error while the network is down.',
+      'If the remote uses SSH or a local path, check that the server or folder is online.',
+    ],
+  },
+  'local': {
+    title: 'Local git error',
+    text: 'The check could not read the git data in this folder.',
+    steps: [
+      'Open the folder and check that its .git folder is intact.',
+      'If the folder is broken, repair or reinstall it.',
+      'Then click Refresh checks.',
+    ],
+  },
+  'unknown': {
+    title: 'Remote check failed',
+    text: 'The check could not finish.',
+    steps: [
+      'Read the git error below.',
+      'Open the Repo ↗ link in a browser and check the remote URL and branch.',
+      'Then click Refresh checks again.',
+    ],
+  },
+};
+
+function classifyGitError(message) {
+  const text = String(message || '').toLowerCase();
+  if (!text.trim()) return 'unknown';
+  if (/timed out|timeout/.test(text)) return 'network';
+  if (/repository not found|repository does not exist|could not be found|not a git repository|does not appear to be a git repository|repository was not found|project not found|remote: not found|returned error: 404/.test(text) ||
+      (/repository/.test(text) && /not found/.test(text))) return 'remote-missing';
+  if (/authentication failed|permission denied|could not read username|could not read password|terminal prompts disabled|invalid username|invalid password|access denied|not authorized|unauthorized|publickey|host key verification failed|returned error: 401|returned error: 403/.test(text)) return 'auth';
+  if (/could not resolve host|name or service not known|temporary failure in name resolution|failed to connect|could not connect|connection refused|connection reset|network is unreachable|no route to host|\bssl\b|\btls\b|gnutls|schannel|proxy|remote end hung up unexpectedly|early eof|rate limit|unable to access|returned error: 429|returned error: 500|returned error: 502|returned error: 503|returned error: 504/.test(text)) return 'network';
+  return 'unknown';
+}
+
+function gitErrorKind(it) {
+  if (Object.prototype.hasOwnProperty.call(GIT_ERROR_LABEL, it.error_kind)) return it.error_kind;
+  return classifyGitError(it.error);
+}
+
+function gitErrorCallout(it) {
+  const kind = gitErrorKind(it);
+  const info = GIT_ERROR_INFO[kind] || GIT_ERROR_INFO.unknown;
+  const cls = kind === 'network' ? 'amber' : 'red';
+  const steps = info.steps.map((s) => `<li>${esc(s)}</li>`).join('');
+  return `<div class="callout ${cls}"><strong>${esc(info.title)}.</strong> ${esc(info.text)}<ul class="error-steps">${steps}</ul><p class="error-detail"><strong>Git error:</strong> <code>${esc(it.error || 'Unknown error')}</code></p></div>`;
+}
+
 const GIT_FILTERS = [
   ['all', 'All'],
   ['update-available', 'Update available'],
@@ -52,7 +134,7 @@ const GIT_CHIP_HELP = {
   'update-available': 'Remote has a commit your local folder does not have.',
   'up-to-date': 'Local commit equals the remote branch head.',
   'local-ahead': 'Remote head is already in your history; you have extra local commits.',
-  error: 'The remote could not be read (network or repository problem).',
+  error: 'Git nodes where the check failed. Open a row to see the cause and next steps.',
   'no-remote': 'No origin remote is configured.',
   registry: 'The folder also matches a pack in ComfyUI Manager.',
   dirty: 'The folder has uncommitted changes in tracked files, or the update touches files that you edited locally.',
@@ -262,7 +344,7 @@ const INFO = {
   'panel-git': {
     title: 'Git-based custom nodes',
     sub: 'Git nodes panel',
-    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote. This compares commits in your branch with the remote branch head.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Version tags</strong>: your local version tag and the newest version tag on the remote (for example <code>v1.2.3</code>). Open a row to see them. Tags with a suffix like <code>-beta</code> are ignored.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>tag behind</strong> = your local tag is older than the newest remote tag; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager. The <strong>edit overlap</strong> badge means the update changes files that you edited locally; the file names are shown below the folder name. <strong>Flagged</strong> or <strong>deprecated</strong> badges come from the Comfy Registry status of your installed version or the newest version.</li><li><strong>Chips</strong>: <strong>Local edits</strong> = uncommitted changes or an edit overlap; <strong>Has note</strong> = a local note exists; <strong>Load failed</strong> = the newest ComfyUI log lists the folder.</li></ul><p>Click a row to open it. The <strong>Repo ↗</strong> link opens the repository. The action tiles show: <strong>AI icon</strong> = Ask AI about this update, <strong>Copy icon</strong> = copy the update command (hold 1.5 s and confirm to run it), <strong>Warning icon</strong> = safety scan, <strong>Shield icon</strong> = safety tools. On the right, the small framed 2×2 grid has icon buttons for pin, ignore, copy pack name and open this row. Hover over a button to see what it does.</p>',
+    body: '<p>Each row is one git folder. The check runs <code>git ls-remote</code> only, so it never fetches or pulls.</p><ul><li><strong>Status</strong>: update available, up to date, local ahead, check failed, or no remote. This compares commits in your branch with the remote branch head. A failed row shows <strong>Remote not found</strong>, <strong>Access denied</strong>, <strong>Network error</strong>, <strong>Local git error</strong> or <strong>Check failed</strong>. Open the row for the cause and next steps.</li><li><strong>Local / Remote commit</strong>: short commit hashes.</li><li><strong>Version tags</strong>: your local version tag and the newest version tag on the remote (for example <code>v1.2.3</code>). Open a row to see them. Tags with a suffix like <code>-beta</code> are ignored.</li><li><strong>Badges</strong>: <strong>local changes</strong> = uncommitted files; <strong>tag behind</strong> = your local tag is older than the newest remote tag; <strong>ComfyUI Manager</strong> = the folder also matches a pack in ComfyUI Manager. The <strong>edit overlap</strong> badge means the update changes files that you edited locally; the file names are shown below the folder name. <strong>Flagged</strong> or <strong>deprecated</strong> badges come from the Comfy Registry status of your installed version or the newest version.</li><li><strong>Chips</strong>: <strong>Local edits</strong> = uncommitted changes or an edit overlap; <strong>Has note</strong> = a local note exists; <strong>Load failed</strong> = the newest ComfyUI log lists the folder.</li></ul><p>Click a row to open it. The <strong>Repo ↗</strong> link opens the repository. The action tiles show: <strong>AI icon</strong> = Ask AI about this update, <strong>Copy icon</strong> = copy the update command (hold 1.5 s and confirm to run it), <strong>Warning icon</strong> = safety scan, <strong>Shield icon</strong> = safety tools. On the right, the small framed 2×2 grid has icon buttons for pin, ignore, copy pack name and open this row. Hover over a button to see what it does.</p>',
   },
   'panel-manager': {
     title: 'ComfyUI Manager installs',
@@ -401,6 +483,10 @@ async function api(path, options = {}) {
 
 async function boot() {
   bindEvents();
+  try {
+    const first = await api('/api/status');
+    if (first.stopped) { showStoppedScreen(); return; }
+  } catch (err) { /* the error path below reports it */ }
   // Parse hash like #git or #manual, optionally with ?q=searchterm
   const hash = (location.hash || '').replace(/^#/, '');
   const [tabPart, queryPart] = hash.split('?');
@@ -463,6 +549,7 @@ async function pollStatus() {
   clearTimeout(state.pollTimer);
   try {
     const s = await api('/api/status');
+    if (s.stopped) { state.polling = false; showStoppedScreen(); return; }
     updateProgress(s);
     if (s.running) {
       state.polling = false;
@@ -1229,7 +1316,10 @@ function registryWarnDetail(it) {
 function gitRow(it) {
   const ignored = isIgnored(it.name);
   const eff = ignored ? it.status : gitEffective(it);
-  const st = GIT_STATUS[eff] || { label: eff, cls: 'grey' };
+  const errKind = eff === 'error' ? gitErrorKind(it) : '';
+  const st = eff === 'error'
+    ? { label: GIT_ERROR_LABEL[errKind] || 'Check failed', cls: errKind === 'network' ? 'amber' : 'red' }
+    : (GIT_STATUS[eff] || { label: eff, cls: 'grey' });
   const key = 'git:' + it.name;
   const open = state.expanded.has(key);
   const url = safeUrl(it.remote);
@@ -1245,7 +1335,7 @@ function gitRow(it) {
         <button class="expander" type="button" aria-expanded="${open}" aria-label="Toggle details for ${esc(it.name)}">${open ? '▾' : '▸'}</button><span class="folder">${esc(it.name)}</span>${it.dirty ? '<span class="mini-badge warn" title="Uncommitted changes in tracked files">local changes</span>' : ''}${it.tag_status === 'behind' ? `<span class="mini-badge warn" title="Local tag ${esc(it.local_tag || 'unknown')}, newest remote tag ${esc(it.remote_tag || 'unknown')}. The branch check compares commits only.">tag behind</span>` : ''}${it.registry ? `<span class="mini-badge reg" title="Installed and updatable using ComfyUI Manager.">ComfyUI Manager</span>` : ''}${ignored ? '<span class="mini-badge off" title="Hidden by your ignore list. Use the Ignored chip to see it.">ignored</span>' : ''}${pin ? `<span class="mini-badge pin${pinActive(it.name, it, 'git') ? '' : ' stale'}" title="${esc(pinTitle(it.name, it, 'git'))}">pinned</span>` : ''}${note ? `<span class="mini-badge note" title="${esc(note)}">note</span>` : ''}${registryWarnBadges(it)}
         ${editOverlapLine(it)}
       </td>
-      <td><span class="badge ${st.cls}">${esc(st.label)}</span></td>
+      <td><span class="badge ${st.cls}"${eff === 'error' && it.error ? ` title="${esc(it.error)}"` : ''}>${esc(st.label)}</span></td>
       <td>${branch}</td>
       <td class="nowrap">${esc(fmtDate(it.commit_date))}</td>
       <td class="nowrap">${esc(fmtDate(it.remote_commit_date))}</td>
@@ -1286,7 +1376,7 @@ function gitDetail(it) {
   if (actions.length || quick) parts.push(actionBar(actions, quick));
 
   if (it.status === 'error') {
-    parts.push(`<div class="callout red"><strong>Remote check failed.</strong> ${esc(it.error || 'Unknown error')}<br>Check the remote URL or your network connection, then refresh.</div>`);
+    parts.push(gitErrorCallout(it));
   }
   if (it.dirty) {
     parts.push(hint('warn', 'amber', '<strong>Local changes.</strong> Save or stash uncommitted files before you pull.'));
@@ -3088,15 +3178,40 @@ async function reviewNode(name) {
   }
 }
 
+function showStoppedScreen() {
+  document.body.innerHTML = '<div class="stopped-screen"><div class="stopped-card">'
+    + '<h1>Dashboard server stopped</h1>'
+    + '<p>Checks and buttons are off until you start the server again.</p>'
+    + '<button id="start-server-btn" class="btn primary" type="button">Start server</button>'
+    + '<p id="start-server-msg" class="stopped-msg" role="alert"></p>'
+    + '</div></div>';
+  const btn = $('#start-server-btn');
+  if (btn) btn.addEventListener('click', startDashboard);
+}
+
+async function startDashboard() {
+  const btn = $('#start-server-btn');
+  const msg = $('#start-server-msg');
+  if (btn) btn.disabled = true;
+  if (msg) msg.textContent = '';
+  try {
+    await api('/api/start', { method: 'POST' });
+    location.reload();
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    if (msg) msg.textContent = 'Cannot start the server: ' + err.message;
+  }
+}
+
 async function exitDashboard() {
-  const ok = window.confirm('Stop the dashboard server now?\n\nThe page will stop working after this.\n\nContinue?');
+  const ok = window.confirm('Stop the dashboard server now?\n\nChecks stop until you click Start server.\n\nContinue?');
   if (!ok) return;
   try {
     await fetch('/api/shutdown', { method: 'POST' });
   } catch (err) {
     // The server may already be down.
   }
-  document.body.innerHTML = '<div style="padding:40px;text-align:center;font-family:sans-serif;">The dashboard server has stopped. You can close this tab.</div>';
+  showStoppedScreen();
 }
 
 function bindEvents() {

@@ -22,7 +22,7 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h9v2.5A3.5 3.5 0 0 1 7.5 9h-2A3.5 3.5 0 0 1 2 5.5V3zm9 1h1.25a2 2 0 0 1 0 4H11M1.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 1c0 .5-.5.7-.5 1.3M7.5 1c0 .5-.5.7-.5 1.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
           <span>Buy me a coffee</span>
         </a>
-        <button class="brand-link exit-link" id="exitBtn" type="button" title="Stop the dashboard server" aria-label="Exit dashboard">
+        <button class="brand-link exit-link" id="exitBtn" type="button" title="Stop the dashboard server. Click Start server on the stopped page to start it again." aria-label="Exit dashboard">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3M10 5l3 3-3 3M13 8H6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>Exit</span>
         </button>
@@ -294,7 +294,11 @@
         <li><strong>Update available</strong> — the remote branch head is not in your local history. Use ComfyUI Manager, or run <code>git -C "&lt;folder&gt;" pull --ff-only</code>.</li>
         <li><strong>Up to date</strong> — your local commit equals the remote branch head.</li>
         <li><strong>Local commits ahead</strong> — the remote head is already part of your local history. You have extra local commits; nothing to pull.</li>
-        <li><strong>Check failed</strong> — the remote could not be read (for example, the repository was removed or renamed, or the network failed). Open the row to see the error.</li>
+        <li><strong>Remote not found</strong> — the repository was removed, renamed or made private. Open the row for next steps. The Repo ↗ link helps you check the page.</li>
+        <li><strong>Access denied</strong> — git could not sign in or has no access. Check your credentials, SSH key or token.</li>
+        <li><strong>Network error</strong> — the check could not reach the remote. Check your connection, VPN, proxy and DNS, then refresh.</li>
+        <li><strong>Local git error</strong> — the check could not read the folder's git data. Check the <code>.git</code> folder.</li>
+        <li><strong>Check failed</strong> — another error. Open the row to see the git error and next steps.</li>
         <li>The check runs <code>git ls-remote</code> only. It does not fetch or pull, and it changes no files. Local changes (dirty files) are shown, but they do not hide an update.</li>
         <li>Detached HEAD folders are compared with the remote default branch. <code>git pull</code> does not update them.</li>
         <li><strong>ComfyUI Manager</strong> — the folder matches a pack in ComfyUI Manager. The row shows an <strong>ComfyUI Manager</strong> badge, and the detail row shows the pack id, the latest version in ComfyUI Manager and the evidence. This is information only: the status still comes from git. Use the <strong>ComfyUI Manager</strong> chip to show only these nodes.</li>
@@ -380,11 +384,11 @@
         <h3>Components</h3>
         <dl class="help-list">
           <dt>Top bar</dt>
-          <dd>Shows the last check time. It holds the <strong>Help</strong>, <strong>Settings</strong>, <strong>Export JSON</strong> and <strong>Refresh checks</strong> buttons. Next to the title are the <strong>GitHub</strong> button and the <strong>Buy me a coffee</strong> sponsor link. Both open in a new tab.</dd>
+          <dd>Shows the last check time. It holds the <strong>Help</strong>, <strong>Settings</strong>, <strong>Export JSON</strong> and <strong>Refresh checks</strong> buttons. Next to the title are the <strong>GitHub</strong> button, the <strong>Buy me a coffee</strong> sponsor link and the <strong>Exit</strong> button. The two links open in a new tab. <strong>Exit</strong> stops the dashboard server and shows a page with a <strong>Start server</strong> button.</dd>
           <dt>Settings</dt>
           <dd>Opens a small window for the ComfyUI folder, the ComfyUI port and the dashboard port. <strong>Auto-detect</strong> searches for the folder and tests the ComfyUI port, then fills the fields. Check or edit the values, then click <strong>Save</strong>. Values are saved to <code>config.json</code> in the <code>node-updates</code> folder. A new dashboard port works after you restart the server. The ComfyUI port is checked by <strong>Auto-detect</strong> and <strong>Validate port</strong>. The same window also holds the optional <strong>AI assistant</strong> settings.</dd>
           <dt>Starting the dashboard</dt>
-          <dd>Double-click <code>start-dashboard.bat</code> in the <code>node-updates</code> folder. It starts the server and opens this page. Close the window to stop it.</dd>
+          <dd>Double-click <code>start-dashboard.bat</code> in the <code>node-updates</code> folder. It starts the server in the background (no window stays open) and opens this page. Click <strong>Exit</strong> in the top bar to stop the server. The stopped page has a <strong>Start server</strong> button to start it again.</dd>
           <dt>Summary cards</dt>
           <dd>Five totals: git updates available, git nodes up to date, non-git folders with a newer version in ComfyUI Manager, non-git installs that match a ComfyUI Manager pack, and non-git installs with no match. Each card is a shortcut to its list.</dd>
           <dt>Tabs</dt>
@@ -412,7 +416,7 @@
           <dt>Registry status badges</dt>
           <dd>A <strong>flagged</strong>, <strong>banned</strong>, <strong>pending</strong> or <strong>deprecated</strong> badge shows a Comfy Registry status for your installed version or for the newest version. For example, <strong>flagged version</strong> means the Comfy Registry flags your installed version, and <strong>latest flagged</strong> means the newest version is flagged. The open row explains the status. ComfyUI Manager does not install flagged versions. This is read-only information from the ComfyUI Manager cache and <code>api.comfy.org</code>.</dd>
           <dt>Status badges</dt>
-          <dd>Colours show the state: amber = update or review, green = up to date or matched, blue = local commits ahead, red = check failed, grey = no remote or no match.</dd>
+          <dd>Colours show the state: amber = update, review or network error, green = up to date or matched, blue = local commits ahead, red = check failed, grey = no remote or no match.</dd>
           <dt>How the checks work</dt>
           <dd>The notes panel at the bottom explains the rules and the limits of the checks.</dd>
         </dl>
@@ -423,7 +427,7 @@
         <ul>
           <li><code>checker.py</code> scans <code>custom_nodes</code>, runs read-only <code>git ls-remote</code> checks, matches git and manual folders against the ComfyUI Manager pack list, and writes <code>data/latest.json</code>.</li>
           <li><code>server.py</code> is a local server on <code>127.0.0.1</code>. It sends the page and the result data, opens the browser on start (use <code>--no-open</code> to stop that), and runs a new check when you click <strong>Refresh checks</strong>.</li>
-          <li><code>start-dashboard.bat</code> starts the server with the ComfyUI venv Python. Double-click it to start.</li>
+          <li><code>start-dashboard.bat</code> starts the server with the ComfyUI venv Python and no console window. Double-click it to start. If the server runs already, it only opens the page.</li>
           <li>The page reads only the saved result. It has no login. The optional AI assistant sends data to the endpoint you configure, so review its settings before use.</li>
         </ul>
       </section>

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -176,6 +177,8 @@ class LocalApiTests(unittest.TestCase):
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
+        server.SERVER_STATE["stopped"] = False
+        self.addCleanup(lambda: server.SERVER_STATE.update(stopped=False))
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 
@@ -188,6 +191,18 @@ class LocalApiTests(unittest.TestCase):
         )
         with urllib.request.urlopen(req, timeout=5) as res:
             return json.load(res)
+
+    def test_shutdown_and_start_keep_page_available(self):
+        stopped = self.request_json("/api/shutdown", {})
+        self.assertTrue(stopped["stopped"])
+        self.assertTrue(self.request_json("/api/status")["stopped"])
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.request_json("/api/settings")
+        self.assertEqual(cm.exception.code, 503)
+        started = self.request_json("/api/start", {})
+        self.assertTrue(started["started"])
+        self.assertFalse(self.request_json("/api/status")["stopped"])
+        self.assertIn("data_dir", self.request_json("/api/settings"))
 
     def test_local_toggles_save_and_next_refresh_keeps_them(self):
         saved = self.request_json("/api/local", {
